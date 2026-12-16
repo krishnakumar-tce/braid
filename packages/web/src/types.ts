@@ -1,0 +1,178 @@
+export interface SearchHit {
+  threadId: string;
+  braidUri: string;
+  title: string;
+  harness: string;
+  threadKind: 'chat' | 'task' | 'brief';
+  workspace: string;
+  updatedAt: string;
+  turnCount: number;
+  hasCheckpoint: boolean;
+  projectPath: string | null;
+  deepLink: string | null;
+  tags: string[];
+  snippet: string;
+  matchedKind: 'checkpoint' | 'turn';
+  matchedTurnIndex: number | null;
+  score: number;
+}
+
+export interface CheckpointDto {
+  id: string;
+  threadId: string;
+  source: 'mcp' | 'bridge';
+  title: string;
+  goal: string;
+  decisions: string[];
+  rejectedOptions: string[];
+  artifacts: string[];
+  openQuestions: string[];
+  nextStep: string;
+  bodyMarkdown: string;
+  updatedAt: string;
+}
+
+export interface TurnDto {
+  id: number;
+  turnIndex: number;
+  role: 'user' | 'assistant' | 'system' | 'tool';
+  content: string;
+  model: string | null;
+  timestamp: string | null;
+}
+
+export interface LineageDto {
+  direction: 'upstream' | 'downstream';
+  edge: {
+    id: number;
+    relation: string;
+    note: string;
+    createdAt: string;
+  };
+  thread: {
+    id: string;
+    harness: string;
+    threadKind: string;
+    title: string;
+    updatedAt: string;
+    hasCheckpoint: boolean;
+  };
+}
+
+export interface OpenActionDto {
+  kind: 'url' | 'terminal-command' | 'reveal-file';
+  label: string;
+  url?: string;
+  filePath?: string;
+  command?: string;
+  args?: string[];
+}
+
+export interface ThreadDetailDto {
+  braidUri: string;
+  openAction: OpenActionDto | null;
+  thread: {
+    id: string;
+    harness: string;
+    threadKind: 'chat' | 'task' | 'brief';
+    externalId: string | null;
+    title: string;
+    workspace: string;
+    projectPath: string | null;
+    model: string | null;
+    deepLink: string | null;
+    turnCount: number;
+    hasCheckpoint: boolean;
+    tags: string[];
+    createdAt: string;
+    updatedAt: string;
+  };
+  checkpoints: CheckpointDto[];
+  turns: TurnDto[];
+  lineage: LineageDto[];
+}
+
+export interface StatsDto {
+  stats: {
+    totalThreads: number;
+    totalTurns: number;
+    totalCheckpoints: number;
+    totalEdges: number;
+    byHarness: Array<{
+      harness: string;
+      threads: number;
+      checkpoints: number;
+      lastUpdatedAt: string | null;
+    }>;
+  };
+  adapters: Array<{
+    id: string;
+    displayName: string;
+    watchPaths: string[];
+    activePaths: string[];
+    ingestedCount: number;
+    lastIngestedAt: string | null;
+    lastError: string | null;
+  }>;
+  paths: {
+    dbPath: string;
+    bridgeDir: string;
+    importsDir: string;
+  };
+}
+
+export interface CliRunnerDto {
+  id: 'claude-code' | 'codex' | 'gemini-cli';
+  label: string;
+  available: boolean;
+  binaryPath: string | null;
+  installHint: string;
+}
+
+export interface DebateStateDto {
+  running: boolean;
+  roomId: string;
+  currentRound: number;
+  totalRounds: number;
+  phase: 'idle' | 'proposing' | 'critiquing' | 'synthesizing' | 'done' | 'stopped' | 'error';
+  activeParticipants: string[];
+  startedAt: string;
+  finishedAt: string | null;
+  lastError: string | null;
+}
+
+export interface RoomDto {
+  id: string;
+  slug: string;
+  roomUri: string;
+  title: string;
+  topic: string;
+  workspace: string;
+  status: 'open' | 'debating' | 'converged' | 'archived';
+  participants: string[];
+  postCount: number;
+  consensusThreadId: string | null;
+  createdAt: string;
+  updatedAt: string;
+  debate?: DebateStateDto | null;
+}
+
+export interface RoomPostDto {
+  id: number;
+  roomId: string;
+  seq: number;
+  authorHarness: string;
+  postKind: 'proposal' | 'critique' | 'counter' | 'question' | 'synthesis' | 'user' | 'post';
+  roundNumber: number | null;
+  replyToSeq: number | null;
+  content: string;
+  sourcePath: string | null;
+  createdAt: string;
+}
+
+export interface RoomDetailDto {
+  room: RoomDto;
+  posts: RoomPostDto[];
+  bridgeRoomPath: string | null;
+  debate: DebateStateDto | null;
+}

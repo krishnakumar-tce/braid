@@ -1,0 +1,28 @@
+{
+  "name": "braid-workspace",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Local-first, open-source AI conversation hub for unified hybrid search, cross-harness MCP handoffs, and thread lineage.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "build": "npm run build -w @braid/core && npm run build -w @braid/adapters && npm run build -w @braid/web && npm run build -w @braid/daemon && npm run build -w @braid/mcp-shim",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "start": "node packages/daemon/dist/cli.js start",
+    "status": "node packages/daemon/dist/cli.js status"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.0",
+    "tsx": "^4.19.3",
+    "typescript": "^5.7.3",
+    "vitest": "^3.0.7"
+  }
+}

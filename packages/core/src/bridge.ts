@@ -1,0 +1,258 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import type { CheckpointRecord, RoomPostRecord, RoomRecord, ThreadRecord } from './types.js';
+import { toBraidUri, toRoomUri } from './types.js';
+
+function atomicWriteFile(filePath: string, content: string): void {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+  fs.writeFileSync(tmpPath, content, 'utf8');
+  fs.renameSync(tmpPath, filePath);
+}
+
+function slugify(value: string): string {
+  const slug = value
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48);
+  return slug || 'untitled';
+}
+
+function escapeYamlString(value: string): string {
+  if (/[:#\n\r"'\[\]{},&*?|>!%@`]/.test(value) || value.trim() !== value) {
+    return JSON.stringify(value);
+  }
+  return value;
+}
+
+export function briefRelativePath(thread: Pick<ThreadRecord, 'id' | 'harness' | 'title' | 'updatedAt' | 'metadata'>): string {
+  const stored = typeof thread.metadata?.bridgeBriefPath === 'string' ? thread.metadata.bridgeBriefPath : null;
+  if (stored) return stored;
+  const datePart = (thread.updatedAt || new Date().toISOString()).slice(0, 10);
+  const safeHarness = slugify(thread.harness);
+  const shortId = thread.id.slice(-8).toLowerCase();
+  const slug = slugify(thread.title);
+  return path.join('briefs', safeHarness, `${datePart}-${slug}-${shortId}.md`);
+}
+
+export function computeNewBriefRelativePath(
+  thread: Pick<ThreadRecord, 'id' | 'harness' | 'title' | 'updatedAt'>,
+): string {
+  const datePart = (thread.updatedAt || new Date().toISOString()).slice(0, 10);
+  const safeHarness = slugify(thread.harness);
+  const shortId = thread.id.slice(-8).toLowerCase();
+  const slug = slugify(thread.title);
+  return path.join('briefs', safeHarness, `${datePart}-${slug}-${shortId}.md`);
+}
+
+export function formatCheckpointMarkdown(
+  thread: ThreadRecord,
+  checkpoint: CheckpointRecord,
+): string {
+  const lines: string[] = [
+    '---',
+    `braid_uri: ${toBraidUri(thread.id)}`,
+    `thread_id: ${thread.id}`,
+    `checkpoint_id: ${checkpoint.id}`,
+    `title: ${escapeYamlString(checkpoint.title)}`,
+    `harness: ${thread.harness}`,
+    `thread_kind: ${thread.threadKind}`,
+    `workspace: ${thread.workspace}`,
+    `tags: [${thread.tags.map((t) => escapeYamlString(t)).join(', ')}]`,
+    `updated_at: ${checkpoint.updatedAt}`,
+  ];
+
+  if (thread.deepLink) {
+    lines.push(`deep_link: ${escapeYamlString(thread.deepLink)}`);
+  }
+  if (thread.projectPath) {
+    lines.push(`project_path: ${escapeYamlString(thread.projectPath)}`);
+  }
+  lines.push('---', '', `# ${checkpoint.title}`, '', '## Goal', checkpoint.goal, '');
+
+  if (checkpoint.decisions.length > 0) {
+    lines.push('## Decisions');
+    for (const item of checkpoint.decisions) lines.push(`- ${item}`);
+    lines.push('');
+  }
+  if (checkpoint.rejectedOptions.length > 0) {
+    lines.push('## Rejected Options');
+    for (const item of checkpoint.rejectedOptions) lines.push(`- ${item}`);
+    lines.push('');
+  }
+  if (checkpoint.artifacts.length > 0) {
+    lines.push('## Artifacts');
+    for (const item of checkpoint.artifacts) lines.push(`- ${item}`);
+    lines.push('');
+  }
+  if (checkpoint.openQuestions.length > 0) {
+    lines.push('## Open Questions');
+    for (const item of checkpoint.openQuestions) lines.push(`- ${item}`);
+    lines.push('');
+  }
+  if (checkpoint.nextStep) {
+    lines.push('## Next Step', checkpoint.nextStep, '');
+  }
+  if (checkpoint.bodyMarkdown) {
+    lines.push('## Notes', checkpoint.bodyMarkdown, '');
+  }
+
+  return `${lines.join('\n').trimEnd()}\n`;
+}
+
+export function mirrorCheckpointToBridge(
+  bridgeDir: string,
+  thread: ThreadRecord,
+  checkpoint: CheckpointRecord,
+): { fullPath: string; relativePath: string } {
+  const prevRel =
+    typeof thread.metadata?.bridgeBriefPath === 'string' ? thread.metadata.bridgeBriefPath : null;
+  const rel = computeNewBriefRelativePath({
+    id: thread.id,
+    harness: thread.harness,
+    title: checkpoint.title,
+    updatedAt: checkpoint.updatedAt,
+  });
+  const fullPath = path.join(bridgeDir, rel);
+  atomicWriteFile(fullPath, formatCheckpointMarkdown(thread, checkpoint));
+
+  if (prevRel && prevRel !== rel) {
+    const prevFull = path.join(bridgeDir, prevRel);
+    try {
+      if (fs.existsSync(prevFull)) fs.unlinkSync(prevFull);
+    } catch {
+      // Ignore cleanup failure for previous brief filename
+    }
+  }
+
+  return { fullPath, relativePath: rel.replace(/\\/g, '/') };
+}
+
+export function regenerateBridgeIndex(
+  bridgeDir: string,
+  threads: ThreadRecord[],
+  rooms: RoomRecord[] = [],
+): string {
+  const recent = threads.slice(0, 100);
+  const byWorkspace = new Map<string, ThreadRecord[]>();
+  for (const t of recent) {
+    const arr = byWorkspace.get(t.workspace) ?? [];
+    arr.push(t);
+    byWorkspace.set(t.workspace, arr);
+  }
+
+  const lines: string[] = [
+    '# Braid Cross-Harness Index',
+    '',
+    `> Auto-generated by Braid (${new Date().toISOString()}). Read-only catalog for folder-connected harnesses such as Gemini macOS App.`,
+    '',
+    '- **To read cross-harness context:** find a thread below and open its linked file under `briefs/`.',
+    '- **To save a checkpoint from Gemini Mac:** write a Markdown file into `checkpoints/<YYYY-MM-DD>-<slug>.md`.',
+    '- **To collaborate in a Shared Room:** read `rooms/<slug>.md` and post a reply by writing a Markdown file into `rooms/inbox/<slug>-<timestamp>.md`.',
+    '',
+  ];
+
+  if (rooms.length > 0) {
+    lines.push('## Active Collaboration Rooms', '');
+    lines.push('| Updated | Room URI | Status | Participants | Posts | Room Transcript |');
+    lines.push('| :--- | :--- | :--- | :--- | :--- | :--- |');
+    for (const r of rooms.slice(0, 30)) {
+      const date = r.updatedAt.slice(0, 10);
+      const participants = r.participants.length > 0 ? r.participants.join(', ') : '_none yet_';
+      lines.push(
+        `| ${date} | \`${toRoomUri(r.slug)}\` | ${r.status} | ${participants} | ${r.postCount} | [${r.title.replace(/\|/g, '\\|')}](rooms/${r.slug}.md) |`,
+      );
+    }
+    lines.push('');
+  }
+
+  if (recent.length === 0) {
+    lines.push('_No indexed threads yet. Start chatting in any watched harness or drop a checkpoint in `checkpoints/`._', '');
+  } else {
+    for (const [workspace, list] of byWorkspace.entries()) {
+      lines.push(`## Workspace: \`${workspace}\``, '');
+      lines.push('| Updated | Harness | Kind | Title | Braid URI | Brief |');
+      lines.push('| :--- | :--- | :--- | :--- | :--- | :--- |');
+      for (const t of list) {
+        const date = t.updatedAt.slice(0, 10);
+        const safeTitle = t.title.replace(/\|/g, '\\|').slice(0, 80);
+        const briefCol = t.hasCheckpoint
+          ? `[brief](${briefRelativePath(t).replace(/\\/g, '/')})`
+          : `_${t.turnCount} turns (pull via MCP)_`;
+        lines.push(`| ${date} | \`${t.harness}\` | ${t.threadKind} | ${safeTitle} | \`${toBraidUri(t.id)}\` | ${briefCol} |`);
+      }
+      lines.push('');
+    }
+  }
+
+  const indexPath = path.join(bridgeDir, 'INDEX.md');
+  atomicWriteFile(indexPath, lines.join('\n'));
+  return indexPath;
+}
+
+export function mirrorRoomToBridge(
+  bridgeDir: string,
+  room: RoomRecord,
+  posts: RoomPostRecord[],
+): string {
+  const lines: string[] = [
+    '---',
+    `room_uri: ${toRoomUri(room.slug)}`,
+    `room_id: ${room.id}`,
+    `slug: ${room.slug}`,
+    `title: ${escapeYamlString(room.title)}`,
+    `status: ${room.status}`,
+    `participants: [${room.participants.map((p) => escapeYamlString(p)).join(', ')}]`,
+    `updated_at: ${room.updatedAt}`,
+    '---',
+    '',
+    `# Room: ${room.title}`,
+    '',
+    `> **Topic:** ${room.topic}`,
+    '',
+    `> **How Gemini Mac can post to this room:** Write a Markdown file to \`rooms/inbox/${room.slug}-reply.md\` with optional frontmatter (\`room: ${room.slug}\`, \`harness: gemini-mac\`, \`kind: critique\`) and your message in the body. Braid will ingest it and update this file automatically.`,
+    '',
+  ];
+
+  if (posts.length === 0) {
+    lines.push('_No posts yet._', '');
+  } else {
+    for (const post of posts) {
+      const roundTag = post.roundNumber ? ` · Round ${post.roundNumber}` : '';
+      const replyTag = post.replyToSeq ? ` · replying to #${post.replyToSeq}` : '';
+      lines.push(
+        `## #${post.seq} · \`${post.authorHarness}\` [${post.postKind}]${roundTag}${replyTag}`,
+        `_${post.createdAt}_`,
+        '',
+        post.content,
+        '',
+        '---',
+        '',
+      );
+    }
+  }
+
+  const roomPath = path.join(bridgeDir, 'rooms', `${room.slug}.md`);
+  atomicWriteFile(roomPath, lines.join('\n'));
+  return roomPath;
+}
+
+export function ensureBridgeReadme(bridgeDir: string): void {
+  const readmePath = path.join(bridgeDir, 'README.md');
+  if (fs.existsSync(readmePath)) return;
+
+  const content = `# Braid Folder Bridge
+
+Connect this folder (\`${bridgeDir}\`) in the **Gemini macOS App** (Task mode -> Connected Local Folders) or any other folder-capable tool.
+
+## Folder Structure
+- \`INDEX.md\` — Auto-updated catalog of recent conversations and checkpoints across all harnesses.
+- \`briefs/<harness>/\` — Read-only Markdown briefs mirrored by Braid from Claude, ChatGPT, Antigravity, Codex, etc.
+- \`checkpoints/\` — Drop or ask Gemini Mac to write new Markdown checkpoints here. Braid indexes them automatically so Antigravity and other MCP harnesses can pull them.
+
+## Copy-Paste Prompt for Gemini macOS App
+> Write a Braid checkpoint of our conversation to \`checkpoints/YYYY-MM-DD-topic-slug.md\` with YAML frontmatter (\`title\`, \`harness: gemini-mac\`, \`tags\`, optional \`continued_from\`) and sections for \`## Goal\`, \`## Decisions\`, \`## Rejected Options\`, \`## Artifacts\`, \`## Open Questions\`, and \`## Next Step\`.
+`;
+  atomicWriteFile(readmePath, content);
+}

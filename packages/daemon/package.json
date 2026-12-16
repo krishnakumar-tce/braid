@@ -1,0 +1,22 @@
+{
+  "name": "@braid/daemon",
+  "version": "0.1.0",
+  "type": "module",
+  "license": "MIT",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "bin": {
+    "braid": "dist/cli.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@braid/adapters": "0.1.0",
+    "@braid/core": "0.1.0",
+    "@hono/node-server": "^1.13.8",
+    "chokidar": "^4.0.3",
+    "hono": "^4.7.2"
+  }
+}

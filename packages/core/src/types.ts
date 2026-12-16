@@ -1,0 +1,356 @@
+export type KnownHarness =
+  | 'antigravity'
+  | 'claude-code'
+  | 'claude-chat'
+  | 'chatgpt'
+  | 'codex'
+  | 'gemini-cli'
+  | 'gemini-mac'
+  | 'cursor'
+  | 'claude-duet'
+  | 'grok-bot'
+  | 'meta-muse'
+  | 'gemini-spark';
+
+export type HarnessId = KnownHarness | (string & {});
+
+export type ThreadKind = 'chat' | 'task' | 'brief';
+
+export type SourceKind = 'watcher' | 'mcp-checkpoint' | 'bridge' | 'import';
+
+export type TurnRole = 'user' | 'assistant' | 'system' | 'tool';
+
+export type EdgeRelation =
+  | 'continued_in'
+  | 'branched_from'
+  | 'references'
+  | 'collaborates_with';
+
+export interface ThreadRecord {
+  id: string;
+  harness: HarnessId;
+  threadKind: ThreadKind;
+  externalId: string | null;
+  sourceKind: SourceKind;
+  sourcePath: string | null;
+  title: string;
+  workspace: string;
+  projectPath: string | null;
+  model: string | null;
+  deepLink: string | null;
+  turnCount: number;
+  hasCheckpoint: boolean;
+  tags: string[];
+  metadata: Record<string, unknown>;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TurnInput {
+  turnIndex: number;
+  role: TurnRole;
+  content: string;
+  model?: string | null;
+  timestamp?: string | null;
+  metadata?: Record<string, unknown>;
+}
+
+export interface TurnRecord extends TurnInput {
+  id: number;
+  threadId: string;
+  tokenEstimate: number;
+  model: string | null;
+  timestamp: string | null;
+  metadata: Record<string, unknown>;
+}
+
+export interface CheckpointInput {
+  title: string;
+  goal: string;
+  decisions?: string[];
+  rejectedOptions?: string[];
+  artifacts?: string[];
+  openQuestions?: string[];
+  nextStep?: string;
+  bodyMarkdown?: string;
+  tags?: string[];
+  harness: HarnessId;
+  threadKind?: ThreadKind;
+  workspace?: string;
+  threadId?: string;
+  externalId?: string;
+  deepLink?: string;
+  projectPath?: string;
+  source?: 'mcp' | 'bridge';
+  sourcePath?: string;
+  continuedFrom?: string;
+  metadata?: Record<string, unknown>;
+}
+
+export interface CheckpointRecord {
+  id: string;
+  threadId: string;
+  source: 'mcp' | 'bridge';
+  sourcePath: string | null;
+  title: string;
+  goal: string;
+  decisions: string[];
+  rejectedOptions: string[];
+  artifacts: string[];
+  openQuestions: string[];
+  nextStep: string;
+  bodyMarkdown: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface EdgeRecord {
+  id: number;
+  fromThreadId: string;
+  toThreadId: string;
+  relation: EdgeRelation;
+  note: string;
+  createdAt: string;
+}
+
+export interface LineageItem {
+  edge: EdgeRecord;
+  direction: 'upstream' | 'downstream';
+  thread: Pick<ThreadRecord, 'id' | 'harness' | 'threadKind' | 'title' | 'updatedAt' | 'hasCheckpoint'>;
+}
+
+export interface IngestionCursor {
+  sourcePath: string;
+  adapterId: string;
+  fileSize: number;
+  byteOffset: number;
+  mtimeMs: number;
+  contentHash: string | null;
+  updatedAt: string;
+}
+
+export interface SearchThreadsOptions {
+  query: string;
+  harness?: string;
+  workspace?: string;
+  threadKind?: ThreadKind;
+  since?: string;
+  onlyCheckpointed?: boolean;
+  limit?: number;
+}
+
+export interface SearchThreadHit {
+  threadId: string;
+  braidUri: string;
+  title: string;
+  harness: HarnessId;
+  threadKind: ThreadKind;
+  workspace: string;
+  updatedAt: string;
+  turnCount: number;
+  hasCheckpoint: boolean;
+  projectPath: string | null;
+  deepLink: string | null;
+  tags: string[];
+  snippet: string;
+  matchedKind: 'checkpoint' | 'turn';
+  matchedTurnIndex: number | null;
+  score: number;
+}
+
+export interface InThreadHit {
+  turnIndex: number;
+  role: TurnRole;
+  snippet: string;
+  timestamp: string | null;
+  score: number;
+}
+
+export interface GetHandoffOptions {
+  maxTokens?: number;
+  includeLineage?: boolean;
+  redactSecrets?: boolean;
+  linkFromCurrent?: {
+    harness?: string;
+    externalId?: string;
+    threadId?: string;
+  };
+}
+
+export interface HandoffResult {
+  threadId: string;
+  braidUri: string;
+  harness: HarnessId;
+  threadKind: ThreadKind;
+  title: string;
+  workspace: string;
+  projectPath: string | null;
+  deepLink: string | null;
+  updatedAt: string;
+  totalTurns: number;
+  mode: 'checkpoint' | 'full_raw' | 'sliced_raw';
+  checkpoint?: CheckpointRecord;
+  turns?: Array<Pick<TurnRecord, 'turnIndex' | 'role' | 'content' | 'timestamp'>>;
+  omittedTurnRange?: [number, number] | null;
+  drilldownHint?: string;
+  lineage?: LineageItem[];
+  redactedSecretCount: number;
+}
+
+export interface ThreadDetail {
+  thread: ThreadRecord;
+  checkpoints: CheckpointRecord[];
+  turns: TurnRecord[];
+  lineage: LineageItem[];
+}
+
+export interface UpsertThreadInput {
+  harness: HarnessId;
+  threadKind?: ThreadKind;
+  externalId: string;
+  sourceKind: SourceKind;
+  sourcePath?: string | null;
+  title: string;
+  workspace?: string;
+  projectPath?: string | null;
+  model?: string | null;
+  deepLink?: string | null;
+  tags?: string[];
+  metadata?: Record<string, unknown>;
+  createdAt?: string;
+  updatedAt?: string;
+  turns: TurnInput[];
+  replaceAllTurns?: boolean;
+}
+
+export interface BraidStats {
+  totalThreads: number;
+  totalTurns: number;
+  totalCheckpoints: number;
+  totalEdges: number;
+  byHarness: Array<{
+    harness: string;
+    threads: number;
+    checkpoints: number;
+    lastUpdatedAt: string | null;
+  }>;
+}
+
+export interface BraidConfig {
+  port: number;
+  host: string;
+  bridgeDir: string;
+  importsDir: string;
+  redactSecrets: boolean;
+  embedder: 'onnx' | 'hash';
+  enabledAdapters: string[];
+  watchPaths: Record<string, string[]>;
+}
+
+export function normalizeThreadId(input: string): string {
+  const trimmed = input.trim();
+  if (trimmed.startsWith('braid://')) {
+    return trimmed.slice('braid://'.length);
+  }
+  return trimmed;
+}
+
+export function toBraidUri(threadId: string): string {
+  return `braid://${normalizeThreadId(threadId)}`;
+}
+
+export function estimateTokens(text: string): number {
+  if (!text) return 0;
+  return Math.ceil(text.length / 4);
+}
+
+// ---------------------------------------------------------------------------
+// Collaboration Rooms (Multi-Harness Brainstorming & Debate)
+// ---------------------------------------------------------------------------
+
+export type RoomStatus = 'open' | 'debating' | 'converged' | 'archived';
+
+export type RoomPostKind =
+  | 'proposal'
+  | 'critique'
+  | 'counter'
+  | 'question'
+  | 'synthesis'
+  | 'user'
+  | 'post';
+
+export interface RoomRecord {
+  id: string;
+  slug: string;
+  roomUri: string;
+  title: string;
+  topic: string;
+  workspace: string;
+  status: RoomStatus;
+  participants: string[];
+  postCount: number;
+  consensusThreadId: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface RoomPostRecord {
+  id: number;
+  roomId: string;
+  seq: number;
+  authorHarness: string;
+  postKind: RoomPostKind;
+  roundNumber: number | null;
+  replyToSeq: number | null;
+  content: string;
+  sourcePath: string | null;
+  createdAt: string;
+}
+
+export interface RoomDetail {
+  room: RoomRecord;
+  posts: RoomPostRecord[];
+  bridgeRoomPath: string | null;
+}
+
+export interface CreateRoomInput {
+  slug?: string;
+  title: string;
+  topic: string;
+  workspace?: string;
+  participants?: string[];
+}
+
+export interface PostToRoomInput {
+  room: string; // slug, room://<slug>, or r_<id>
+  authorHarness: string;
+  content: string;
+  postKind?: RoomPostKind;
+  roundNumber?: number | null;
+  replyToSeq?: number | null;
+  title?: string;
+  topic?: string;
+  workspace?: string;
+  sourcePath?: string | null;
+}
+
+export function normalizeRoomRef(input: string): string {
+  const trimmed = input.trim();
+  if (trimmed.startsWith('room://')) {
+    return trimmed.slice('room://'.length);
+  }
+  return trimmed;
+}
+
+export function toRoomUri(slug: string): string {
+  return `room://${slug}`;
+}
+
+export function slugifyRoomName(value: string): string {
+  const slug = value
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 60);
+  return slug || `room-${Date.now().toString(36)}`;
+}
