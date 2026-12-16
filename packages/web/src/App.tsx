@@ -8,9 +8,11 @@ import {
   Copy,
   ExternalLink,
   GitBranch,
+  Moon,
   RefreshCw,
   Search,
   Settings,
+  Sun,
   Users,
 } from 'lucide-react';
 import { RoomsView } from './RoomsView';
@@ -61,6 +63,13 @@ function formatFullTimestamp(iso: string): string {
 }
 
 export function App() {
+  const [theme, setTheme] = useState<'light' | 'dark'>(() => {
+    try {
+      return localStorage.getItem('braid-theme') === 'dark' ? 'dark' : 'light';
+    } catch {
+      return 'light';
+    }
+  });
   const [view, setView] = useState<'search' | 'rooms' | 'setup'>('search');
   const [query, setQuery] = useState('');
   const [harness, setHarness] = useState('');
@@ -131,6 +140,15 @@ export function App() {
       setDetail((await res.json()) as ThreadDetailDto);
     }
   }, []);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    try {
+      localStorage.setItem('braid-theme', theme);
+    } catch {
+      // ignore storage errors
+    }
+  }, [theme]);
 
   useEffect(() => {
     void fetchStats();
@@ -243,6 +261,14 @@ export function App() {
           >
             <Settings size={14} />
             Setup &amp; MCP
+          </button>
+          <button
+            className="btn"
+            onClick={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
+            title={theme === 'light' ? 'Switch to dark mode' : 'Switch to light mode'}
+            aria-label="Toggle theme"
+          >
+            {theme === 'light' ? <Moon size={14} /> : <Sun size={14} />}
           </button>
         </div>
       </header>
