@@ -455,6 +455,14 @@ export class BraidDaemon {
       return c.json({ ok: true, stopped });
     });
 
+    app.delete('/api/rooms/:slug', (c) => {
+      const slug = c.req.param('slug');
+      this.debate.stopDebate(slug);
+      const deleted = this.store.deleteRoom(slug);
+      if (!deleted) return c.json({ error: 'Room not found' }, 404);
+      return c.json({ ok: true, deleted: true });
+    });
+
     app.post('/api/rooms/:slug/checkpoint', async (c) => {
       const body = (await c.req.json().catch(() => ({}))) as {
         title?: string;

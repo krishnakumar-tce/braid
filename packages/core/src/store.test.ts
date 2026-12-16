@@ -365,6 +365,11 @@ describe('@braid/core BraidStore', () => {
       expect(promoted.room.consensusThreadId).toBe(promoted.thread.id);
       expect(promoted.thread.threadKind).toBe('brief');
       expect(promoted.bridgePath && fs.existsSync(promoted.bridgePath)).toBe(true);
+
+      const deleted = store.deleteRoom('pricing-idea');
+      expect(deleted).toBe(true);
+      expect(store.getRoom('pricing-idea')).toBeNull();
+      expect(fs.existsSync(p2.bridgeRoomPath!)).toBe(false);
     } finally {
       store.close();
     }

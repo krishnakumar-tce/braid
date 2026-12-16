@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import Database from 'better-sqlite3';
 import { ulid } from 'ulid';
 import {
@@ -1968,5 +1970,24 @@ export class BraidStore {
 
     const updatedRoom = this.updateRoomStatus(detail.room.id, 'converged', cpResult.thread.id);
     return { room: updatedRoom, ...cpResult };
+  }
+
+  deleteRoom(slugOrIdRaw: string): boolean {
+    const room = this.getRoom(slugOrIdRaw);
+    if (!room) return false;
+
+    this.db.prepare('DELETE FROM rooms WHERE id = ?').run(room.id);
+
+    if (this.bridgeDir) {
+      const roomFile = path.join(this.bridgeDir, 'rooms', `${room.slug}.md`);
+      try {
+        if (fs.existsSync(roomFile)) fs.unlinkSync(roomFile);
+      } catch {
+        // ignore cleanup failure
+      }
+      regenerateBridgeIndex(this.bridgeDir, this.listThreads({ limit: 100 }), this.listRooms({ limit: 30 }));
+    }
+
+    return true;
   }
 }

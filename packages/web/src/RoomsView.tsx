@@ -9,6 +9,7 @@ import {
   Plus,
   Send,
   Square,
+  Trash2,
   Users,
 } from 'lucide-react';
 import type { CliRunnerDto, RoomDetailDto, RoomDto } from './types';
@@ -214,6 +215,28 @@ export function RoomsView({
     }
   };
 
+  const handleDeleteRoom = async () => {
+    if (!detail) return;
+    const confirmed = window.confirm(
+      `Delete room "${detail.room.title}" (${detail.room.roomUri}) and all ${detail.posts.length} posts?`,
+    );
+    if (!confirmed) return;
+
+    const slugToDelete = detail.room.slug;
+    const res = await fetch(`/api/rooms/${encodeURIComponent(slugToDelete)}`, {
+      method: 'DELETE',
+    });
+    if (res.ok) {
+      showToast(`Deleted room://${slugToDelete}`);
+      setDetail(null);
+      const remaining = rooms.filter((r) => r.slug !== slugToDelete);
+      setRooms(remaining);
+      setSelectedSlug(remaining.length > 0 ? remaining[0].slug : null);
+    } else {
+      showToast('Failed to delete room');
+    }
+  };
+
   return (
     <div className="main-grid">
       <aside className="results-pane">
@@ -366,6 +389,15 @@ export function RoomsView({
                       Save as Handoff Checkpoint
                     </button>
                   )}
+                  <button
+                    className="btn btn-danger"
+                    style={{ marginLeft: 'auto' }}
+                    onClick={() => void handleDeleteRoom()}
+                    title="Delete this room and its posts"
+                  >
+                    <Trash2 size={14} />
+                    Delete Room
+                  </button>
                 </div>
               </div>
 
