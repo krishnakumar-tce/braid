@@ -116,25 +116,64 @@ body,
 .brand {
   display: flex;
   align-items: center;
-  gap: 8px;
-  font-weight: 700;
-  font-size: 16px;
-  letter-spacing: -0.02em;
+  gap: 9px;
+  font-weight: 800;
+  font-size: 17px;
+  letter-spacing: -0.03em;
   cursor: pointer;
   white-space: nowrap;
+  user-select: none;
 }
 
-.brand-mark {
-  width: 26px;
-  height: 26px;
-  border-radius: 7px;
-  background: linear-gradient(135deg, #4f46e5, #0d9488);
+.brand-spiro {
+  width: 32px;
+  height: 32px;
+  display: block;
+  flex-shrink: 0;
+  transition: transform 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+  filter: drop-shadow(0 1px 2px rgba(15, 23, 42, 0.08));
+}
+
+.brand:hover .brand-spiro {
+  transform: rotate(60deg) scale(1.05);
+}
+
+.brand-wordmark {
+  color: var(--text);
+}
+
+.spiro-inline {
+  width: 16px;
+  height: 16px;
+  display: inline-block;
+  flex-shrink: 0;
+  vertical-align: middle;
+}
+
+.debate-spiro {
+  width: 24px;
+  height: 24px;
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+.spiro-spin-slow {
+  animation: braidSpin 14s linear infinite;
+}
+
+@keyframes braidSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.uri-pill-brand {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  color: #ffffff;
-  font-weight: 800;
-  font-size: 14px;
+  gap: 7px;
 }
 
 .search-wrap {
@@ -486,12 +525,26 @@ body,
 }
 
 .checkpoint-card {
+  position: relative;
+  overflow: hidden;
   border: 1px solid rgba(15, 118, 110, 0.3);
   background: linear-gradient(180deg, rgba(204, 251, 241, 0.35), var(--bg-card));
   border-radius: var(--radius);
   padding: 16px 18px;
   margin-bottom: 20px;
   box-shadow: var(--shadow-sm);
+}
+
+.checkpoint-card::after {
+  content: '';
+  position: absolute;
+  top: -36px;
+  right: -36px;
+  width: 150px;
+  height: 150px;
+  background: url('/brand/braid-mark.svg') center / contain no-repeat;
+  opacity: 0.08;
+  pointer-events: none;
 }
 
 [data-theme='dark'] .checkpoint-card {
@@ -662,6 +715,103 @@ body,
   gap: 10px;
 }
 
+.empty-brand-mark {
+  width: 78px;
+  height: 78px;
+  margin-bottom: 4px;
+  filter: drop-shadow(0 4px 14px rgba(15, 23, 42, 0.08));
+}
+
+.empty-brand-badge {
+  width: 108px;
+  height: 108px;
+  margin-bottom: 6px;
+  filter: drop-shadow(0 8px 20px rgba(15, 23, 42, 0.10));
+}
+
+.setup-hero {
+  margin-bottom: 22px;
+}
+
+.setup-hero-banner {
+  width: 100%;
+  height: auto;
+  display: block;
+  border-radius: 16px;
+  box-shadow: var(--shadow-sm);
+}
+
+.brand-kit-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 14px;
+  margin-bottom: 28px;
+}
+
+.brand-kit-card {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-elev);
+  box-shadow: var(--shadow-sm);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  text-align: center;
+  font-size: 13px;
+}
+
+.brand-kit-preview {
+  width: 100%;
+  height: 108px;
+  border-radius: 8px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+}
+
+.brand-kit-preview img {
+  max-width: 84px;
+  max-height: 84px;
+  object-fit: contain;
+}
+
+.brand-kit-preview-dark {
+  background: #0b0f19;
+  border-color: #232c42;
+}
+
+.brand-kit-preview-wide img {
+  max-width: 100%;
+  max-height: 64px;
+}
+
+.brand-kit-links {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+}
+
+.brand-kit-links a {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--accent-text);
+  background: var(--accent-soft);
+  padding: 3px 8px;
+  border-radius: 5px;
+  text-decoration: none;
+  transition: opacity 0.12s ease;
+}
+
+.brand-kit-links a:hover {
+  opacity: 0.8;
+}
+
 .toast {
   position: fixed;
   bottom: 18px;
@@ -674,6 +824,9 @@ body,
   font-size: 13px;
   box-shadow: var(--shadow-md);
   z-index: 50;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
 }
 
 /* Rooms & Multi-Harness Debate */
@@ -773,8 +926,22 @@ body,
 }
 
 .post-card.kind-synthesis {
+  position: relative;
+  overflow: hidden;
   border-color: rgba(15, 118, 110, 0.4);
   background: linear-gradient(180deg, rgba(204, 251, 241, 0.32), var(--bg-card));
+}
+
+.post-card.kind-synthesis::after {
+  content: '';
+  position: absolute;
+  top: -36px;
+  right: -36px;
+  width: 144px;
+  height: 144px;
+  background: url('/brand/braid-mark.svg') center / contain no-repeat;
+  opacity: 0.08;
+  pointer-events: none;
 }
 
 [data-theme='dark'] .post-card.kind-synthesis {

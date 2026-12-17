@@ -218,9 +218,9 @@ export function App() {
   return (
     <div className="app-shell">
       <header className="topbar">
-        <div className="brand" onClick={() => setView('search')}>
-          <span className="brand-mark">B</span>
-          <span>Braid</span>
+        <div className="brand" onClick={() => setView('search')} title="Braid — Local AI Conversation Hub">
+          <img src="/brand/braid-mark.svg" alt="" className="brand-spiro" />
+          <span className="brand-wordmark">Braid</span>
         </div>
 
         <div className="search-wrap">
@@ -240,7 +240,8 @@ export function App() {
 
         <div className="topbar-actions">
           {stats && (
-            <span className="uri-pill">
+            <span className="uri-pill uri-pill-brand">
+              <img src="/brand/braid-mark.svg" alt="" className="spiro-inline" />
               {stats.stats.totalThreads} threads · {stats.stats.totalCheckpoints} checkpoints
             </span>
           )}
@@ -300,9 +301,13 @@ export function App() {
           <div className="main-grid">
             <aside className="results-pane">
               {loading && hits.length === 0 ? (
-                <div className="empty-state">Searching local index...</div>
+                <div className="empty-state">
+                  <img src="/brand/braid-mark.svg" alt="" className="empty-brand-mark spiro-spin-slow" />
+                  <span>Searching local index...</span>
+                </div>
               ) : hits.length === 0 ? (
                 <div className="empty-state">
+                  <img src="/brand/braid-mark.svg" alt="Braid" className="empty-brand-mark" />
                   <strong>No matching conversations</strong>
                   <p>
                     Try another query, click <strong>Rescan</strong>, or check <strong>Setup &amp; MCP</strong> to connect your harnesses.
@@ -337,6 +342,15 @@ export function App() {
             <main className="detail-pane" ref={detailPaneRef}>
               {!detail ? (
                 <div className="empty-state">
+                  <img
+                    src={
+                      theme === 'dark'
+                        ? '/brand/braid-mark-badge-dark.svg'
+                        : '/brand/braid-mark-badge.svg'
+                    }
+                    alt="Braid"
+                    className="empty-brand-badge"
+                  />
                   <strong>Select a thread to inspect</strong>
                   <p>
                     Read transcripts, view cross-harness lineage, or copy a <code>braid://</code> handoff reference.
@@ -418,7 +432,8 @@ export function App() {
                   {detail.checkpoints.map((cp) => (
                     <section key={cp.id} className="checkpoint-card">
                       <h3>
-                        <BookmarkCheck size={16} />
+                        <img src="/brand/braid-mark.svg" alt="" className="spiro-inline" />
+                        <BookmarkCheck size={15} />
                         Explicit Checkpoint ({cp.source})
                       </h3>
                       <div className="cp-section">
@@ -520,6 +535,7 @@ export function App() {
         </>
       ) : view === 'rooms' ? (
         <RoomsView
+          theme={theme}
           formatDateTime={formatDateTime}
           formatFullTimestamp={formatFullTimestamp}
           showToast={showToast}
@@ -531,6 +547,18 @@ export function App() {
         />
       ) : (
         <div className="setup-container">
+          <div className="setup-hero">
+            <img
+              src={
+                theme === 'dark'
+                  ? '/brand/braid-banner-dark.svg'
+                  : '/brand/braid-banner-light.svg'
+              }
+              alt="Braid — Local AI Conversation Hub"
+              className="setup-hero-banner"
+            />
+          </div>
+
           <h2>Braid Setup &amp; Local Adapters</h2>
           <p style={{ color: 'var(--text-muted)', marginBottom: 20 }}>
             Everything runs 100% locally on your machine. Connect MCP-capable harnesses via the thin{' '}
@@ -586,12 +614,75 @@ export function App() {
                   </div>
                 ))}
               </div>
+
+              <h3>Brand Assets (SVG &amp; PNG)</h3>
+              <p style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: -4, marginBottom: 14 }}>
+                Vector SVGs and high-resolution PNGs are bundled in <code>docs/brand/</code> and served live from <code>/brand/</code>.
+              </p>
+              <div className="brand-kit-grid">
+                <div className="brand-kit-card">
+                  <div className="brand-kit-preview">
+                    <img src="/brand/braid-mark.svg" alt="Braid Spirograph Mark" />
+                  </div>
+                  <strong>Spirograph Mark</strong>
+                  <div className="brand-kit-links">
+                    <a href="/brand/braid-mark.svg" target="_blank" rel="noreferrer">SVG</a>
+                    <a href="/brand/braid-mark-512.png" target="_blank" rel="noreferrer">512 PNG</a>
+                    <a href="/brand/braid-mark-1024.png" target="_blank" rel="noreferrer">1024 PNG</a>
+                  </div>
+                </div>
+                <div className="brand-kit-card">
+                  <div className="brand-kit-preview">
+                    <img src="/brand/braid-mark-badge.svg" alt="Braid Light App Icon" />
+                  </div>
+                  <strong>App Icon (Light)</strong>
+                  <div className="brand-kit-links">
+                    <a href="/brand/braid-mark-badge.svg" target="_blank" rel="noreferrer">SVG</a>
+                    <a href="/brand/braid-icon-512.png" target="_blank" rel="noreferrer">512 PNG</a>
+                    <a href="/brand/braid-icon-1024.png" target="_blank" rel="noreferrer">1024 PNG</a>
+                  </div>
+                </div>
+                <div className="brand-kit-card">
+                  <div className="brand-kit-preview brand-kit-preview-dark">
+                    <img src="/brand/braid-mark-badge-dark.svg" alt="Braid Dark App Icon" />
+                  </div>
+                  <strong>App Icon (Dark)</strong>
+                  <div className="brand-kit-links">
+                    <a href="/brand/braid-mark-badge-dark.svg" target="_blank" rel="noreferrer">SVG</a>
+                    <a href="/brand/braid-icon-dark-512.png" target="_blank" rel="noreferrer">512 PNG</a>
+                    <a href="/brand/braid-icon-dark-1024.png" target="_blank" rel="noreferrer">1024 PNG</a>
+                  </div>
+                </div>
+                <div className="brand-kit-card">
+                  <div className="brand-kit-preview brand-kit-preview-wide">
+                    <img
+                      src={
+                        theme === 'dark'
+                          ? '/brand/braid-logo-dark.svg'
+                          : '/brand/braid-logo-light.svg'
+                      }
+                      alt="Braid Horizontal Logo"
+                    />
+                  </div>
+                  <strong>Horizontal Lockup</strong>
+                  <div className="brand-kit-links">
+                    <a href="/brand/braid-logo-light.svg" target="_blank" rel="noreferrer">Light SVG</a>
+                    <a href="/brand/braid-logo-dark.svg" target="_blank" rel="noreferrer">Dark SVG</a>
+                    <a href="/brand/braid-logo-light.png" target="_blank" rel="noreferrer">PNG</a>
+                  </div>
+                </div>
+              </div>
             </>
           )}
         </div>
       )}
 
-      {toast && <div className="toast">{toast}</div>}
+      {toast && (
+        <div className="toast">
+          <img src="/brand/braid-mark.svg" alt="" className="spiro-inline" />
+          <span>{toast}</span>
+        </div>
+      )}
     </div>
   );
 }

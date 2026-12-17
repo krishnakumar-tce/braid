@@ -1,3 +1,11 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/braid-banner-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/brand/braid-banner-light.png" />
+    <img alt="Braid — Local-First AI Conversation Hub" src="docs/brand/braid-banner-light.png" width="100%" />
+  </picture>
+</p>
+
 # Braid
 
 **A 100% local-first, open-source AI conversation hub** that connects your chats across **ChatGPT, Codex, Claude Chat, Claude Code, Gemini, Cursor, and Antigravity**.

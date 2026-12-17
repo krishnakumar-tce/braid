@@ -15,6 +15,7 @@ import {
 import type { CliRunnerDto, RoomDetailDto, RoomDto } from './types';
 
 interface RoomsViewProps {
+  theme: 'light' | 'dark';
   formatDateTime: (iso: string) => string;
   formatFullTimestamp: (iso: string) => string;
   showToast: (msg: string) => void;
@@ -22,6 +23,7 @@ interface RoomsViewProps {
 }
 
 export function RoomsView({
+  theme,
   formatDateTime,
   formatFullTimestamp,
   showToast,
@@ -280,6 +282,7 @@ export function RoomsView({
 
         {rooms.length === 0 ? (
           <div className="empty-state">
+            <img src="/brand/braid-mark.svg" alt="Braid" className="empty-brand-mark" />
             <strong>No collaboration rooms yet</strong>
             <p>
               Click <strong>New Room</strong> above to run a multi-AI debate, or tell Claude /
@@ -320,6 +323,15 @@ export function RoomsView({
       <main className="room-pane-wrap">
         {!detail ? (
           <div className="empty-state">
+            <img
+              src={
+                theme === 'dark'
+                  ? '/brand/braid-mark-badge-dark.svg'
+                  : '/brand/braid-mark-badge.svg'
+              }
+              alt="Braid Rooms"
+              className="empty-brand-badge"
+            />
             <strong>Select or create a Collaboration Room</strong>
             <p>
               Point Claude, ChatGPT, Gemini Mac, Cursor, and Antigravity at the same room — or run
@@ -405,7 +417,11 @@ export function RoomsView({
               <div className={`debate-bar ${isDebating ? 'debate-live' : ''}`}>
                 {isDebating ? (
                   <>
-                    <span className="pulse-dot" />
+                    <img
+                      src="/brand/braid-mark.svg"
+                      alt=""
+                      className="debate-spiro spiro-spin-slow"
+                    />
                     <strong style={{ fontSize: 13 }}>
                       Auto-Debate running · Round {detail.debate?.currentRound ?? 1}/
                       {detail.debate?.totalRounds ?? rounds} ({detail.debate?.phase ?? 'running'})
@@ -487,6 +503,7 @@ export function RoomsView({
               <div className="turns-list">
                 {detail.posts.length === 0 ? (
                   <div className="empty-state" style={{ padding: '48px 20px' }}>
+                    <img src="/brand/braid-mark.svg" alt="Braid" className="empty-brand-mark" />
                     <strong>Room is open and ready</strong>
                     <p>
                       Click <strong>Run Auto-Debate</strong> above to pit your installed CLIs
