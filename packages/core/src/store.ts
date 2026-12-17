@@ -113,7 +113,7 @@ function buildFtsQueries(rawQuery: string): { andQuery: string | null; orQuery: 
     .replace(/[^a-z0-9_]+/g, ' ')
     .trim()
     .split(/\s+/)
-    .filter((t) => t.length >= 2)
+    .filter((t) => t.length >= 2 || /^\d+$/.test(t))
     .slice(0, 12);
 
   if (tokens.length === 0) return { andQuery: null, orQuery: null };
@@ -1154,20 +1154,9 @@ export class BraidStore {
     }
 
     const candidateIds = Array.from(new Set([...ftsRanks.keys(), ...vecRanks.keys()]));
-    if (candidateIds.length === 0) return [];
 
     // 3. Load candidate metadata and compute RRF scores
-    const placeholders = candidateIds.map(() => '?').join(',');
-    const docRows = this.db
-      .prepare(`
-        SELECT d.id AS doc_id, d.thread_id, d.doc_kind, d.turn_index, d.content,
-               t.harness, t.thread_kind, t.title, t.workspace, t.project_path,
-               t.deep_link, t.turn_count, t.has_checkpoint, t.tags_json, t.updated_at
-        FROM search_docs d
-        JOIN threads t ON t.id = d.thread_id
-        WHERE d.id IN (${placeholders})
-      `)
-      .all(...candidateIds) as Array<{
+    let docRows: Array<{
       doc_id: number;
       thread_id: string;
       doc_kind: 'turn' | 'checkpoint';
@@ -1183,10 +1172,38 @@ export class BraidStore {
       has_checkpoint: number;
       tags_json: string;
       updated_at: string;
-    }>;
+    }> = [];
+
+    if (candidateIds.length > 0) {
+      const placeholders = candidateIds.map(() => '?').join(',');
+      docRows = this.db
+        .prepare(`
+          SELECT d.id AS doc_id, d.thread_id, d.doc_kind, d.turn_index, d.content,
+                 t.harness, t.thread_kind, t.title, t.workspace, t.project_path,
+                 t.deep_link, t.turn_count, t.has_checkpoint, t.tags_json, t.updated_at
+          FROM search_docs d
+          JOIN threads t ON t.id = d.thread_id
+          WHERE d.id IN (${placeholders})
+        `)
+        .all(...candidateIds) as typeof docRows;
+    }
 
     // 4. Thread-level grouping (keep best chunk per thread)
     const bestByThread = new Map<string, SearchThreadHit>();
+    const lowerQuery = query.toLowerCase();
+    const queryWords = lowerQuery
+      .replace(/[^a-z0-9_]+/g, ' ')
+      .trim()
+      .split(/\s+/)
+      .filter((t) => t.length >= 2 || /^\d+$/.test(t));
+
+    const computeTitleBoost = (title: string): number => {
+      const lowerTitle = title.toLowerCase();
+      if (lowerTitle === lowerQuery) return 1.0;
+      if (lowerTitle.includes(lowerQuery)) return 0.45;
+      if (queryWords.length > 0 && queryWords.every((w) => lowerTitle.includes(w))) return 0.25;
+      return 0;
+    };
 
     for (const row of docRows) {
       const fRank = ftsRanks.get(row.doc_id);
@@ -1195,6 +1212,7 @@ export class BraidStore {
       if (fRank !== undefined) score += 1 / (RRF_K + fRank);
       if (vRank !== undefined) score += 1 / (RRF_K + vRank);
       if (row.doc_kind === 'checkpoint') score *= CHECKPOINT_BOOST;
+      score += computeTitleBoost(row.title);
 
       const existing = bestByThread.get(row.thread_id);
       if (!existing || score > existing.score) {
@@ -1215,6 +1233,49 @@ export class BraidStore {
           matchedKind: row.doc_kind,
           matchedTurnIndex: row.turn_index,
           score: Number(score.toFixed(6)),
+        });
+      }
+    }
+
+    // 5. Direct threads.title substring pass (guarantees named threads always surface at top!)
+    const escapedLike = lowerQuery.replace(/[\\%_]/g, '\\$&');
+    const titleWhere = filterClauses.length > 0 ? `AND ${filterClauses.join(' AND ')}` : '';
+    const titleMatches = this.db
+      .prepare(`
+        SELECT t.*
+        FROM threads t
+        WHERE LOWER(t.title) LIKE ? ESCAPE '\\'
+        ${titleWhere}
+        ORDER BY t.updated_at DESC
+        LIMIT 20
+      `)
+      .all(`%${escapedLike}%`, ...filterParams) as RawThreadRow[];
+
+    for (const t of titleMatches) {
+      const boost = computeTitleBoost(t.title);
+      const existing = bestByThread.get(t.id);
+      if (existing) {
+        if (boost > 0 && existing.score < boost) {
+          existing.score = Number((existing.score + boost).toFixed(6));
+        }
+      } else {
+        bestByThread.set(t.id, {
+          threadId: t.id,
+          braidUri: toBraidUri(t.id),
+          title: t.title,
+          harness: t.harness,
+          threadKind: t.thread_kind,
+          workspace: t.workspace,
+          updatedAt: t.updated_at,
+          turnCount: t.turn_count,
+          hasCheckpoint: t.has_checkpoint === 1,
+          projectPath: t.project_path,
+          deepLink: t.deep_link,
+          tags: safeJsonParse<string[]>(t.tags_json, []),
+          snippet: t.title,
+          matchedKind: t.has_checkpoint === 1 ? 'checkpoint' : 'turn',
+          matchedTurnIndex: null,
+          score: Number((0.05 + boost).toFixed(6)),
         });
       }
     }

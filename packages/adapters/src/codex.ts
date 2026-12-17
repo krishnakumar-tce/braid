@@ -11,7 +11,38 @@ import {
   statFileSafe,
 } from './utils.js';
 
-const CURSOR_ADAPTER_ID = 'codex:v3';
+const CURSOR_ADAPTER_ID = 'codex:v4';
+
+function loadCodexSessionTitles(sessionsFilePath: string): Map<string, string> {
+  const map = new Map<string, string>();
+  const candidates = [
+    path.resolve(path.dirname(sessionsFilePath), 'session_index.jsonl'),
+    path.resolve(path.dirname(sessionsFilePath), '..', '..', '..', '..', 'session_index.jsonl'),
+    path.join(os.homedir(), '.codex', 'session_index.jsonl'),
+  ];
+  for (const idxPath of candidates) {
+    if (!fs.existsSync(idxPath)) continue;
+    try {
+      const lines = fs.readFileSync(idxPath, 'utf8').split(/\r?\n/);
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        try {
+          const obj = JSON.parse(line) as { id?: string; thread_name?: string };
+          if (typeof obj.id === 'string' && typeof obj.thread_name === 'string' && obj.thread_name.trim()) {
+            if (!map.has(obj.id.trim())) {
+              map.set(obj.id.trim(), obj.thread_name.trim());
+            }
+          }
+        } catch {
+          // skip malformed index entry
+        }
+      }
+    } catch {
+      // ignore unreadable index
+    }
+  }
+  return map;
+}
 
 const CODEX_WRAPPER_PATTERNS = [
   /<environment_context\b[^>]*>[\s\S]*?<\/environment_context>/gi,
@@ -137,6 +168,8 @@ export class CodexAdapter implements HarnessAdapter {
     if (turns.length === 0) return null;
 
     const externalId = sessionId ?? path.basename(filePath, '.jsonl');
+    const indexTitles = loadCodexSessionTitles(filePath);
+    const indexedTitle = indexTitles.get(externalId);
     const now = new Date().toISOString();
 
     return {
@@ -148,7 +181,7 @@ export class CodexAdapter implements HarnessAdapter {
           externalId,
           sourceKind: 'watcher',
           sourcePath: filePath,
-          title: deriveTitle(firstUserText, `Codex ${externalId.slice(0, 8)}`),
+          title: indexedTitle || deriveTitle(firstUserText, `Codex ${externalId.slice(0, 8)}`),
           projectPath: projectPath ?? null,
           model: lastModel ?? null,
           createdAt: firstTimestamp ?? now,

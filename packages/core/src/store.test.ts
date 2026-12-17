@@ -374,4 +374,49 @@ describe('@braid/core BraidStore', () => {
       store.close();
     }
   });
+
+  it('ranks exact thread titles with version numbers #1 in hybrid search', async () => {
+    const tmp = makeTempDir();
+    const store = new BraidStore({
+      dbPath: path.join(tmp, 'braid.db'),
+      embedder: new HashEmbedder(),
+    });
+
+    try {
+      await store.upsertThreadWithTurns({
+        harness: 'cursor',
+        externalId: 'old-sw',
+        sourceKind: 'watcher',
+        title: 'Old Shopify exploration',
+        turns: [
+          {
+            turnIndex: 0,
+            role: 'user',
+            content: 'ShipWeaver ShipWeaver ShipWeaver extension settings and checkout customization.',
+          },
+        ],
+      });
+
+      const target = await store.upsertThreadWithTurns({
+        harness: 'claude-code',
+        externalId: 'sw-4-0',
+        sourceKind: 'watcher',
+        title: 'ShipWeaver 4.0',
+        turns: [
+          {
+            turnIndex: 0,
+            role: 'user',
+            content: 'Read docs/technical_overview.md to understand the app architecture.',
+          },
+        ],
+      });
+
+      const hits = await store.searchThreads({ query: 'ShipWeaver 4.0', limit: 5 });
+      expect(hits.length).toBeGreaterThan(0);
+      expect(hits[0].threadId).toBe(target.id);
+      expect(hits[0].title).toBe('ShipWeaver 4.0');
+    } finally {
+      store.close();
+    }
+  });
 });

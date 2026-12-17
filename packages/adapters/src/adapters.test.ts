@@ -513,4 +513,83 @@ Seat-based pricing penalizes casual multi-harness solo developers.`,
       expect(r2.post.authorHarness).toBe('gemini-mac');
     }
   });
+
+  it('reads Claude Code latest custom-title and sibling custom-title.json, using filename UUID on forked sessions', async () => {
+    const tmp = makeTempDir();
+    const sessionId = '4277fcbc-2556-4068-a705-8a8a206f7481';
+    const file = path.join(tmp, `${sessionId}.jsonl`);
+    const metaDir = path.join(tmp, sessionId);
+    fs.mkdirSync(metaDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(metaDir, 'custom-title.json'),
+      JSON.stringify({ customTitle: 'ShipWeaver 4.0' }),
+    );
+    fs.writeFileSync(
+      file,
+      [
+        JSON.stringify({
+          type: 'user',
+          sessionId: 'parent-forked-uuid',
+          cwd: '/Users/dev/shipweaver',
+          timestamp: '2026-12-01T10:00:00Z',
+          message: { role: 'user', content: 'this is a delivery customization app in shopify' },
+        }),
+        JSON.stringify({
+          type: 'custom-title',
+          customTitle: 'Old name',
+          sessionId: 'parent-forked-uuid',
+        }),
+        JSON.stringify({
+          type: 'custom-title',
+          customTitle: 'ShipWeaver 4.0',
+          sessionId,
+        }),
+      ].join('\n'),
+    );
+
+    const adapter = new ClaudeCodeAdapter([tmp]);
+    const res = await adapter.ingestFile(file, null);
+    expect(res?.kind).toBe('threads');
+    if (res?.kind === 'threads') {
+      expect(res.threads[0].externalId).toBe(sessionId);
+      expect(res.threads[0].title).toBe('ShipWeaver 4.0');
+    }
+  });
+
+  it('reads Codex sidebar thread_name from sibling session_index.jsonl', async () => {
+    const tmp = makeTempDir();
+    const sessionsDir = path.join(tmp, 'sessions', '2026', '12', '17');
+    fs.mkdirSync(sessionsDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(tmp, 'session_index.jsonl'),
+      JSON.stringify({ id: 'codex-named-1', thread_name: 'ShipWeaver Release Checklist' }) + '\n',
+    );
+    const file = path.join(sessionsDir, 'rollout-named.jsonl');
+    fs.writeFileSync(
+      file,
+      [
+        JSON.stringify({
+          type: 'session_meta',
+          timestamp: '2026-12-17T10:00:00Z',
+          payload: { id: 'codex-named-1', cwd: '/tmp/repo' },
+        }),
+        JSON.stringify({
+          type: 'response_item',
+          timestamp: '2026-12-17T10:00:01Z',
+          payload: {
+            type: 'message',
+            role: 'user',
+            content: [{ type: 'input_text', text: 'hello' }],
+          },
+        }),
+      ].join('\n'),
+    );
+
+    const adapter = new CodexAdapter([path.join(tmp, 'sessions')]);
+    const res = await adapter.ingestFile(file, null);
+    expect(res?.kind).toBe('threads');
+    if (res?.kind === 'threads') {
+      expect(res.threads[0].title).toBe('ShipWeaver Release Checklist');
+    }
+  });
 });

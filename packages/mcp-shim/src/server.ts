@@ -164,7 +164,11 @@ export function createBraidMcpServer(options: BraidMcpServerOptions = {}): McpSe
     'checkpoint_thread',
     'Save an explicit structured checkpoint of the current conversation into Braid (also mirrored to ~/braid/bridge/briefs/ for Gemini macOS App). Automatically fills harness from BRAID_HARNESS and links continued_from to the last thread pulled via get_handoff.',
     {
-      title: z.string().describe('Short descriptive title'),
+      title: z
+        .string()
+        .describe(
+          'Short descriptive title — preserve the user’s exact conversation/thread name when known rather than renaming it',
+        ),
       goal: z.string().describe('Primary objective or problem statement'),
       harness: z
         .string()

@@ -11,7 +11,23 @@ import {
   statFileSafe,
 } from './utils.js';
 
-const CURSOR_ADAPTER_ID = 'claude-code:v2';
+const CURSOR_ADAPTER_ID = 'claude-code:v3';
+
+function readSiblingCustomTitle(filePath: string): string | null {
+  const dir = path.join(path.dirname(filePath), path.basename(filePath, '.jsonl'));
+  const titleFile = path.join(dir, 'custom-title.json');
+  if (!fs.existsSync(titleFile)) return null;
+  try {
+    const data = JSON.parse(fs.readFileSync(titleFile, 'utf8')) as {
+      customTitle?: string;
+      onServer?: { title?: string };
+    };
+    const title = data.customTitle?.trim() || data.onServer?.title?.trim();
+    return title || null;
+  } catch {
+    return null;
+  }
+}
 
 export interface CleanedClaudeUserMessage {
   content: string | null;
@@ -81,25 +97,34 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
     const records = parseJsonlObjects(rawText);
 
     const turns: TurnInput[] = [];
-    let sessionId: string | undefined;
+    const fileSessionId = path.basename(filePath, '.jsonl');
+    let latestSessionId: string | undefined;
     let projectPath: string | undefined;
     let firstUserText: string | undefined;
     let firstTimestamp: string | undefined;
     let lastTimestamp: string | undefined;
     let lastModel: string | undefined;
-    let explicitTitle: string | undefined;
+    let customTitle: string | undefined;
+    let agentNameTitle: string | undefined;
+    let summaryTitle: string | undefined;
     let threadKind: ThreadKind = 'chat';
     let scheduledTaskTitle: string | undefined;
 
     for (const rec of records) {
-      if (typeof rec.sessionId === 'string' && !sessionId) {
-        sessionId = rec.sessionId;
+      if (typeof rec.sessionId === 'string' && rec.sessionId.trim()) {
+        latestSessionId = rec.sessionId.trim();
       }
       if (typeof rec.cwd === 'string' && !projectPath) {
         projectPath = rec.cwd;
       }
-      if (rec.type === 'summary' && typeof rec.summary === 'string' && !explicitTitle) {
-        explicitTitle = rec.summary.trim();
+      if (rec.type === 'custom-title' && typeof rec.customTitle === 'string' && rec.customTitle.trim()) {
+        customTitle = rec.customTitle.trim();
+      }
+      if (rec.type === 'agent-name' && typeof rec.agentName === 'string' && rec.agentName.trim()) {
+        agentNameTitle = rec.agentName.trim();
+      }
+      if (rec.type === 'summary' && typeof rec.summary === 'string' && rec.summary.trim()) {
+        summaryTitle = rec.summary.trim();
       }
 
       const timestamp = typeof rec.timestamp === 'string' ? rec.timestamp : undefined;
@@ -150,7 +175,16 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
 
     if (turns.length === 0) return null;
 
-    const externalId = sessionId ?? path.basename(filePath, '.jsonl');
+    // Prefer the canonical JSONL filename UUID so forked sessions never collide on external_id
+    const externalId = fileSessionId || latestSessionId || path.basename(filePath, '.jsonl');
+    const siblingCustomTitle = readSiblingCustomTitle(filePath);
+    const resolvedTitle =
+      siblingCustomTitle ||
+      customTitle ||
+      agentNameTitle ||
+      summaryTitle ||
+      scheduledTaskTitle ||
+      deriveTitle(firstUserText, `Claude Code ${externalId.slice(0, 8)}`);
     const now = new Date().toISOString();
 
     return {
@@ -162,10 +196,7 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
           externalId,
           sourceKind: 'watcher',
           sourcePath: filePath,
-          title:
-            explicitTitle ||
-            scheduledTaskTitle ||
-            deriveTitle(firstUserText, `Claude Code ${externalId.slice(0, 8)}`),
+          title: resolvedTitle,
           projectPath: projectPath ?? null,
           model: lastModel ?? null,
           createdAt: firstTimestamp ?? now,
