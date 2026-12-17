@@ -106,8 +106,15 @@ export class IngestionService {
       if (!outcome) return;
 
       if (outcome.kind === 'threads') {
+        const isBulk = outcome.threads.length > 1;
         for (const threadInput of outcome.threads) {
-          await this.store.upsertThreadWithTurns(threadInput);
+          await this.store.upsertThreadWithTurns({
+            ...threadInput,
+            skipBridgeIndex: isBulk,
+          });
+        }
+        if (isBulk) {
+          this.store.refreshBridgeIndex();
         }
         this.store.setCursor(outcome.nextCursor);
 

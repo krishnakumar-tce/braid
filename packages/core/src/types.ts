@@ -221,6 +221,7 @@ export interface UpsertThreadInput {
   updatedAt?: string;
   turns: TurnInput[];
   replaceAllTurns?: boolean;
+  skipBridgeIndex?: boolean;
 }
 
 export interface BraidStats {

@@ -1,9 +1,58 @@
+import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import AdmZip from 'adm-zip';
 import type { IngestionCursor, ThreadRecord, TurnInput, UpsertThreadInput } from '@braid/core';
 import type { HarnessAdapter, IngestionOutcome, OpenAction } from './types.js';
 import { deriveTitle, extractTextContent, isUnchanged, sha256String, statFileSafe } from './utils.js';
+
+const execFileAsync = promisify(execFile);
+
+function isConversationExportEntry(entryName: string): boolean {
+  const base = path.basename(entryName).toLowerCase();
+  if (!base.endsWith('.json')) return false;
+  if (/^conversations(?:-\d+)?\.json$/i.test(base)) return true;
+  if (base === 'myactivity.json') return true;
+  if (base.includes('gemini') && !base.includes('manifest')) return true;
+  return false;
+}
+
+async function readZipConversationJsons(filePath: string): Promise<string[]> {
+  // Prefer targeted `unzip -Z1` / `unzip -p` on POSIX so 400MB-2GB ChatGPT ZIPs
+  // full of media assets never need to be loaded whole into Node.js RAM.
+  if (process.platform !== 'win32') {
+    try {
+      const { stdout: listOut } = await execFileAsync('unzip', ['-Z1', filePath], {
+        maxBuffer: 16 * 1024 * 1024,
+      });
+      const entries = listOut
+        .split(/\r?\n/)
+        .map((s) => s.trim())
+        .filter((name) => name && !name.endsWith('/') && isConversationExportEntry(name));
+
+      const payloads: string[] = [];
+      for (const entryName of entries) {
+        const { stdout } = await execFileAsync('unzip', ['-p', filePath, entryName], {
+          maxBuffer: 128 * 1024 * 1024,
+        });
+        if (stdout.trim()) payloads.push(stdout);
+      }
+      return payloads;
+    } catch {
+      // Fall back to AdmZip below if `unzip` is unavailable
+    }
+  }
+
+  const zip = new AdmZip(filePath);
+  const payloads: string[] = [];
+  for (const entry of zip.getEntries()) {
+    if (entry.isDirectory || !isConversationExportEntry(entry.entryName)) continue;
+    const text = entry.getData().toString('utf8');
+    if (text.trim()) payloads.push(text);
+  }
+  return payloads;
+}
 
 function epochToIso(value: unknown, fallback: string): string {
   if (typeof value === 'number' && Number.isFinite(value)) {
@@ -269,14 +318,9 @@ export class ExportsAdapter implements HarnessAdapter {
       threads = parseJsonPayload(text, filePath);
     } else if (filePath.endsWith('.zip')) {
       try {
-        const zip = new AdmZip(filePath);
-        for (const entry of zip.getEntries()) {
-          if (entry.isDirectory || !entry.entryName.endsWith('.json')) continue;
-          const base = path.basename(entry.entryName).toLowerCase();
-          if (base === 'conversations.json' || base === 'myactivity.json' || base.includes('gemini')) {
-            const text = entry.getData().toString('utf8');
-            threads.push(...parseJsonPayload(text, filePath));
-          }
+        const payloads = await readZipConversationJsons(filePath);
+        for (const text of payloads) {
+          threads.push(...parseJsonPayload(text, filePath));
         }
       } catch {
         return null;

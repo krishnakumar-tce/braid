@@ -707,10 +707,16 @@ export class BraidStore {
     await this.indexDocuments(docsToIndex);
 
     const updated = this.getThread(threadId)!;
-    if (this.bridgeDir) {
+    if (this.bridgeDir && !input.skipBridgeIndex) {
       regenerateBridgeIndex(this.bridgeDir, this.listThreads({ limit: 100 }), this.listRooms({ limit: 30 }));
     }
     return updated;
+  }
+
+  refreshBridgeIndex(): void {
+    if (this.bridgeDir) {
+      regenerateBridgeIndex(this.bridgeDir, this.listThreads({ limit: 100 }), this.listRooms({ limit: 30 }));
+    }
   }
 
   // ---------------------------------------------------------------------------

@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import AdmZip from 'adm-zip';
 import Database from 'better-sqlite3';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
@@ -590,6 +591,37 @@ Seat-based pricing penalizes casual multi-harness solo developers.`,
     expect(res?.kind).toBe('threads');
     if (res?.kind === 'threads') {
       expect(res.threads[0].title).toBe('ShipWeaver Release Checklist');
+    }
+  });
+
+  it('parses sharded ChatGPT conversations-000.json and conversations-001.json inside a ZIP export', async () => {
+    const tmp = makeTempDir();
+    const zipPath = path.join(tmp, 'chatgpt-export.zip');
+    const zip = new AdmZip();
+    const makeConv = (id: string, title: string, prompt: string) =>
+      JSON.stringify([
+        {
+          id,
+          title,
+          current_node: 'n2',
+          mapping: {
+            n1: { parent: null, message: { author: { role: 'user' }, content: { parts: [prompt] } } },
+            n2: { parent: 'n1', message: { author: { role: 'assistant' }, content: { parts: ['Answer!'] } } },
+          },
+        },
+      ]);
+
+    zip.addFile('conversations-000.json', Buffer.from(makeConv('gpt-s0', 'Shard Zero Chat', 'Question 0')));
+    zip.addFile('conversations-001.json', Buffer.from(makeConv('gpt-s1', 'Shard One Chat', 'Question 1')));
+    zip.addFile('user.json', Buffer.from('{"id":"ignore-me"}'));
+    zip.writeZip(zipPath);
+
+    const adapter = new ExportsAdapter(tmp);
+    const res = await adapter.ingestFile(zipPath, null);
+    expect(res?.kind).toBe('threads');
+    if (res?.kind === 'threads') {
+      expect(res.threads).toHaveLength(2);
+      expect(res.threads.map((t) => t.title).sort()).toEqual(['Shard One Chat', 'Shard Zero Chat']);
     }
   });
 });
