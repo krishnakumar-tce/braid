@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import Database from 'better-sqlite3';
+import * as sqliteVec from 'sqlite-vec';
 import { ulid } from 'ulid';
 import {
   mirrorCheckpointToBridge,
@@ -333,6 +334,7 @@ export interface BraidStoreOptions {
   embedder?: Embedder;
   bridgeDir?: string;
   defaultRedactSecrets?: boolean;
+  readonly?: boolean;
 }
 
 export class BraidStore {
@@ -340,15 +342,25 @@ export class BraidStore {
   readonly embedder: Embedder;
   readonly bridgeDir?: string;
   readonly defaultRedactSecrets: boolean;
+  readonly readonly: boolean;
 
   constructor(options: BraidStoreOptions) {
-    this.db = new Database(options.dbPath);
-    initializeDatabase(this.db);
+    this.readonly = options.readonly ?? false;
+    if (this.readonly) {
+      this.db = new Database(options.dbPath, { readonly: true, fileMustExist: true });
+      sqliteVec.load(this.db);
+      this.db.pragma('busy_timeout = 5000');
+    } else {
+      this.db = new Database(options.dbPath);
+      initializeDatabase(this.db);
+    }
     this.embedder = options.embedder ?? new HashEmbedder();
     this.bridgeDir = options.bridgeDir;
     this.defaultRedactSecrets = options.defaultRedactSecrets ?? true;
-    this.repairCheckpointedThreadTitles();
-    this.normalizeStoredTimestamps();
+    if (!this.readonly) {
+      this.repairCheckpointedThreadTitles();
+      this.normalizeStoredTimestamps();
+    }
   }
 
   private normalizeStoredTimestamps(): void {

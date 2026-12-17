@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { LocalSqliteFallback } from './local-fallback.js';
 
 interface LockInfo {
   pid: number;
@@ -34,18 +35,34 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+function isSandboxNetworkError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const e = err as { code?: string; message?: string; cause?: { code?: string; message?: string } };
+  const code = e.code ?? e.cause?.code ?? '';
+  const msg = `${e.message ?? ''} ${e.cause?.message ?? ''}`;
+  return (
+    code === 'EPERM' ||
+    code === 'EACCES' ||
+    /operation not permitted|permission denied/i.test(msg)
+  );
+}
+
 export class BraidDaemonClient {
   private readonly homeDir: string;
   private readonly lockPath: string;
   private readonly startupLockPath: string;
   private readonly tokenPath: string;
   private readonly daemonCliPath: string;
+  private readonly fallback: LocalSqliteFallback;
+  private preferDirectSqlite = false;
 
-  constructor(options: { homeDir?: string; daemonCliPath?: string } = {}) {
+  constructor(options: { homeDir?: string; daemonCliPath?: string; forceDirectSqlite?: boolean } = {}) {
     this.homeDir = options.homeDir ?? resolveHomeDir();
     this.lockPath = path.join(this.homeDir, 'daemon.lock');
     this.startupLockPath = path.join(this.homeDir, 'daemon.starting');
     this.tokenPath = path.join(this.homeDir, 'daemon.token');
+    this.fallback = new LocalSqliteFallback(this.homeDir);
+    this.preferDirectSqlite = options.forceDirectSqlite ?? process.env.BRAID_DIRECT_SQLITE === '1';
 
     const __dirname = path.dirname(fileURLToPath(import.meta.url));
     this.daemonCliPath =
@@ -62,25 +79,42 @@ export class BraidDaemonClient {
     return { baseUrl: `http://${host}:${port}`, token };
   }
 
-  private async isHealthy(baseUrl: string): Promise<boolean> {
+  private async checkHealth(baseUrl: string): Promise<'ok' | 'down' | 'blocked'> {
     try {
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 800);
       const res = await fetch(`${baseUrl}/api/health`, { signal: controller.signal });
       clearTimeout(timeout);
-      return res.ok;
-    } catch {
-      return false;
+      return res.ok ? 'ok' : 'down';
+    } catch (err) {
+      if (isSandboxNetworkError(err)) {
+        return 'blocked';
+      }
+      return 'down';
     }
   }
 
-  async ensureDaemonRunning(): Promise<{ baseUrl: string; token: string }> {
-    const first = this.getEndpoint();
-    if (await this.isHealthy(first.baseUrl)) {
-      return first;
+  async ensureDaemonRunning(): Promise<{ baseUrl: string; token: string } | 'direct-sqlite'> {
+    if (this.preferDirectSqlite) {
+      return 'direct-sqlite';
     }
 
-    fs.mkdirSync(this.homeDir, { recursive: true });
+    const first = this.getEndpoint();
+    const health = await this.checkHealth(first.baseUrl);
+    if (health === 'ok') {
+      return first;
+    }
+    if (health === 'blocked') {
+      this.preferDirectSqlite = true;
+      return 'direct-sqlite';
+    }
+
+    try {
+      fs.mkdirSync(this.homeDir, { recursive: true });
+    } catch {
+      this.preferDirectSqlite = true;
+      return 'direct-sqlite';
+    }
 
     // Clear stale startup lock (> 15s old)
     try {
@@ -101,7 +135,7 @@ export class BraidDaemonClient {
       fs.closeSync(fd);
       acquired = true;
     } catch {
-      // Another shim is already booting the daemon
+      // Another shim is already booting the daemon (or dir is read-only)
     }
 
     if (acquired) {
@@ -129,9 +163,20 @@ export class BraidDaemonClient {
     for (let i = 0; i < 30; i += 1) {
       await sleep(200);
       const current = this.getEndpoint();
-      if (current.token && (await this.isHealthy(current.baseUrl))) {
-        return current;
+      if (current.token) {
+        const status = await this.checkHealth(current.baseUrl);
+        if (status === 'ok') return current;
+        if (status === 'blocked') {
+          this.preferDirectSqlite = true;
+          return 'direct-sqlite';
+        }
       }
+    }
+
+    // If daemon could not be reached over HTTP but local DB exists, fall back cleanly to SQLite WAL
+    if (fs.existsSync(path.join(this.homeDir, 'braid.db'))) {
+      this.preferDirectSqlite = true;
+      return 'direct-sqlite';
     }
 
     throw new Error(
@@ -140,20 +185,32 @@ export class BraidDaemonClient {
   }
 
   async request<T>(method: 'GET' | 'POST', apiPath: string, body?: unknown): Promise<T> {
-    const { baseUrl, token } = await this.ensureDaemonRunning();
-    const res = await fetch(`${baseUrl}${apiPath}`, {
-      method,
-      headers: {
-        Authorization: `Bearer ${token}`,
-        ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
-      },
-      body: body !== undefined ? JSON.stringify(body) : undefined,
-    });
-
-    const data = (await res.json()) as T & { error?: string };
-    if (!res.ok) {
-      throw new Error(data.error ?? `Braid daemon returned HTTP ${res.status}`);
+    const target = await this.ensureDaemonRunning();
+    if (target === 'direct-sqlite') {
+      return this.fallback.dispatch<T>(method, apiPath, body);
     }
-    return data;
+
+    try {
+      const res = await fetch(`${target.baseUrl}${apiPath}`, {
+        method,
+        headers: {
+          Authorization: `Bearer ${target.token}`,
+          ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+        },
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+      });
+
+      const data = (await res.json()) as T & { error?: string };
+      if (!res.ok) {
+        throw new Error(data.error ?? `Braid daemon returned HTTP ${res.status}`);
+      }
+      return data;
+    } catch (err) {
+      if (isSandboxNetworkError(err)) {
+        this.preferDirectSqlite = true;
+        return this.fallback.dispatch<T>(method, apiPath, body);
+      }
+      throw err;
+    }
   }
 }
