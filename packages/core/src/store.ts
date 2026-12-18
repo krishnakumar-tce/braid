@@ -1827,6 +1827,13 @@ export class BraidStore {
     return row ? mapThreadRow(row) : null;
   }
 
+  getThreadByExternalId(harness: string, externalId: string): ThreadRecord | null {
+    const row = this.db
+      .prepare('SELECT * FROM threads WHERE harness = ? AND external_id = ?')
+      .get(harness, externalId) as RawThreadRow | undefined;
+    return row ? mapThreadRow(row) : null;
+  }
+
   getThreadDetail(threadIdRaw: string): ThreadDetail | null {
     const thread = this.getThread(threadIdRaw);
     if (!thread) return null;

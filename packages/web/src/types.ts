@@ -135,6 +135,7 @@ export interface StatsDto {
   setup?: {
     nodePath: string;
     mcpShimPath: string;
+    cliPath?: string;
   };
 }
 

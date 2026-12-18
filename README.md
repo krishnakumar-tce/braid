@@ -8,7 +8,7 @@
 
 # Braid
 
-**A 100% local-first, open-source AI conversation hub** that connects your chats across **ChatGPT, Codex, Claude Chat, Claude Code, Gemini, Cursor, and Antigravity**.
+**A 100% local-first, open-source AI conversation hub** that connects your chats across **ChatGPT, Codex, Claude Chat, Claude Code, Claude Duet, Grok Bot, Gemini, Cursor, and Antigravity**.
 
 Stop forgetting which AI app had that conversation, stop copy-pasting `handover.md` files between tools, and put multiple AI harnesses to work together in one local workspace.
 
@@ -47,6 +47,8 @@ Put two or more AI harnesses to work on the same problem inside a shared Braid R
 | **Claude Code** *(Desktop Code tab & `claude` CLI)* | Automatic real-time file watcher (`~/.claude/projects/`) + optional MCP checkpoints | Local `stdio` MCP (`braid-mcp`) |
 | **Codex** *(CLI & ChatGPT Mac Codex sessions)* | Automatic real-time file watcher (`~/.codex/sessions/`) | Local `stdio` MCP (`braid-mcp`) |
 | **Cursor** | Automatic read-only SQLite watcher (`state.vscdb`) + optional MCP checkpoints | Local `stdio` MCP (`braid-mcp`) |
+| **Grok Bot** *(Personal Assistant & Routines)* | Automatic real-time watcher (`~/Library/Application Support/Grok Bot/sand-client-persistence/*.blob`) — bot transcripts + scheduled automations | Folder Bridge (`~/braid/bridge/`) & CLI via Bot Skill |
+| **Claude Duet** *(Personal Assistant & Channels)* | Automatic real-time watcher (`~/Library/Group Containers/...aibo.macOS.../aibo-threads/*.json`) — channels + sub-threads | Folder Bridge (`~/braid/bridge/`) & CLI via Assistant Skill |
 | **Gemini CLI** | Automatic file watcher (`~/.gemini/tmp/*/chats/`) | Local `stdio` MCP (`braid-mcp`) |
 | **Claude Chat** *(`Claude.app` Chat tab)* | Explicit MCP checkpoints (*"Save this to Braid"*) + official export drop-folder | Local `stdio` MCP (`braid-mcp`) |
 | **ChatGPT Chat** *(`ChatGPT.app`)* | Explicit MCP checkpoints + official export drop-folder | Local `stdio` MCP (`braid-mcp`) |
@@ -63,8 +65,8 @@ Put two or more AI harnesses to work on the same problem inside a shared Braid R
                                               (127.0.0.1:7337, Bearer Token Auth)
   Passive File Watchers (Raw turns)
   • Antigravity, Claude Code, Codex,        ┌──────────────────────────────────┐     Thin `braid-mcp` Shims (stdio)
-    Gemini CLI, Cursor (state.vscdb)     ──▶│        Canonical Graph DB        │ ◀── • Antigravity, Claude.app,
-                                            │   SQLite (WAL) + FTS5 + vec0     │       ChatGPT.app / Codex, Cursor
+    Gemini CLI, Cursor (state.vscdb),    ──▶│        Canonical Graph DB        │ ◀── • Antigravity, Claude.app,
+    Grok Bot (.blob), Claude Duet (JSON)    │   SQLite (WAL) + FTS5 + vec0     │       ChatGPT.app / Codex, Cursor
   Explicit Checkpoints & Rooms              │  ──────────────────────────────  │
   • MCP checkpoint_thread / post_to_room ──▶│  1. Raw Turns (indexed directly) │     Folder Bridge (Gemini Mac)
   • ~/braid/bridge/checkpoints & rooms      │  2. Explicit Checkpoints         │ ──▶ • ~/braid/bridge/briefs/*.md
@@ -110,7 +112,7 @@ npm start
 
 Open **http://127.0.0.1:7337** in your browser. On startup, Braid automatically:
 * Creates `~/.braid/braid.db` (SQLite WAL), `~/.braid/daemon.token` (`0600`), and `~/braid/bridge/` + `~/braid/imports/`.
-* Begins indexing your local Antigravity, Claude Code, Codex, Gemini CLI, and Cursor transcripts in the background.
+* Begins indexing your local Antigravity, Claude Code, Codex, Gemini CLI, Cursor, Grok Bot, and Claude Duet transcripts in the background.
 
 ### Step 3: Print Your Machine-Specific Setup Snippets
 
@@ -191,6 +193,10 @@ Add under `"mcpServers"` in `~/.cursor/mcp.json`, then refresh MCP servers in **
 2. Under **Connected Local Folders**, connect `~/braid/bridge`.
 3. Gemini Mac can now read `INDEX.md`, `briefs/`, and `rooms/`, write checkpoints to `checkpoints/`, and reply to shared rooms in `rooms/inbox/`.
 
+#### Grok Bot & Claude Duet (Auto-Synced + Optional Bot Skill)
+* **Ingestion (IN) is 100% automatic:** Braid watches Grok Bot's plaintext `sand-client-persistence/*.blob` transcripts & scheduled automations and Claude Duet's Group Container `aibo-threads/*.json` channels & sub-threads in real time, preserving native bot/channel names and auto-linking sub-threads & routines via `branched_from`.
+* **Context lookup (OUT):** Open `http://127.0.0.1:7337 → Connections → MCP & Bot setup` and copy the ready-to-paste **Bot Skill** snippet into any Grok Bot or Claude Duet bot's instructions so your bots can read `~/braid/bridge/INDEX.md` or run local `braid search` during chats and routines.
+
 ### Step 5 (Optional): Bulk-Import Past Cloud Chat History
 Drop official export files into `~/braid/imports/` — Braid indexes all turns (with clickable `claude://` and `https://chatgpt.com/c/...` deep links) and moves processed files to `~/braid/imports/processed/`:
 * **ChatGPT:** *Settings → Data controls → Export data* (ZIP or `conversations.json`)
@@ -243,7 +249,7 @@ node packages/daemon/dist/cli.js stop               # Stop the running daemon cl
 * **Authenticated API:** All mutating and transcript-reading endpoints require a 256-bit local Bearer token (`~/.braid/daemon.token`, `0600`) or an `HttpOnly; SameSite=Strict` localhost session cookie.
 * **Automatic secret redaction:** Common API key / token / private-key patterns are redacted before cross-harness handoffs are returned.
 * **Read-only debate sandboxing:** Automated CLI debates execute in isolated temp directories with `--tools ""` / `--no-session-persistence` (Claude) and `--sandbox read-only --ephemeral` (Codex).
-* **Safe launcher:** Native open/resume actions strictly allowlist URL schemes (`claude:`, `cursor:`, `codex:`, `https:`) and use `execFile` with validated arguments (no shell injection).
+* **Safe launcher:** Native open/resume actions strictly allowlist URL schemes (`claude:`, `cursor:`, `codex:`, `grokbot:`, `aibo:`, `https:`) and use `execFile` with validated arguments (no shell injection).
 
 ---
 
@@ -260,7 +266,7 @@ npm test            # Run all unit & real stdio MCP end-to-end tests (Vitest)
 braid/
 ├── packages/
 │   ├── core/        # SQLite WAL + FTS5 + sqlite-vec, RRF search, secret redactor, Bridge mirror, Rooms
-│   ├── adapters/    # Pluggable HarnessAdapter parsers (Antigravity, Claude Code, Codex, Gemini CLI, Cursor, Bridge, Exports)
+│   ├── adapters/    # Pluggable HarnessAdapter parsers (Antigravity, Claude Code, Codex, Gemini CLI, Cursor, Grok Bot, Claude Duet, Bridge, Exports)
 │   ├── daemon/      # Shared HTTP daemon, chokidar watchers, DebateManager CLI runner, safe launcher, CLI
 │   ├── mcp-shim/    # Stateless thin `braid-mcp` stdio shim + daemon auto-starter
 │   └── web/         # React + Vite localhost search, thread reader, lineage viewer, and live Rooms UI
@@ -281,9 +287,8 @@ You can customize port, bridge folder path (for example, pointing `bridgeDir` at
 
 ---
 
-## Roadmap (Phase 2)
-The v1 schema is already future-proofed (`thread_kind: 'chat' | 'task' | 'brief'` and configurable `bridgeDir`) for always-on cloud-VM personal agents:
-* **Remote Streamable HTTP `/mcp`** over a personal tunnel (Tailscale Funnel / Cloudflare Tunnel) for **Claude Duet**, **Grok Bot**, and remote **Gemini Spark** connectors.
+## Roadmap
+* **Remote Streamable HTTP `/mcp`** over a personal tunnel (Tailscale Funnel / Cloudflare Tunnel) for cloud-hosted assistants and remote **Gemini Spark** connectors.
 * **Cloud-Synced Folder Bridge** via Google Drive, Dropbox, or private Git for closed cloud agents like **Meta Muse**.
 * **`braid connect`** interactive CLI wizard to auto-merge MCP configs across detected desktop apps.
 

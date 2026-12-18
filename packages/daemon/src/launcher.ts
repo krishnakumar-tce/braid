@@ -6,7 +6,7 @@ import type { OpenAction } from '@braid/adapters';
 
 const execFileAsync = promisify(execFile);
 
-const ALLOWED_URL_PROTOCOLS = new Set(['claude:', 'cursor:', 'codex:', 'https:']);
+const ALLOWED_URL_PROTOCOLS = new Set(['claude:', 'cursor:', 'codex:', 'grokbot:', 'aibo:', 'https:']);
 const ALLOWED_TERMINAL_COMMANDS = new Set(['claude', 'codex']);
 const SAFE_ARG_PATTERN = /^[a-zA-Z0-9._:@/-]+$/;
 

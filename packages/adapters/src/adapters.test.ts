@@ -7,11 +7,14 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   AntigravityAdapter,
   ClaudeCodeAdapter,
+  ClaudeDuetAdapter,
   CodexAdapter,
   CursorAdapter,
+  decodeBase32Filename,
   ExportsAdapter,
   GeminiBridgeAdapter,
   GeminiCliAdapter,
+  GrokBotAdapter,
   RoomBridgeAdapter,
 } from './index.js';
 
@@ -676,5 +679,257 @@ Seat-based pricing penalizes casual multi-harness solo developers.`,
 
     const subRes = await adapter.ingestFile(subFile, null);
     expect(subRes).toBeNull();
+  });
+
+  it('parses Grok Bot base32 .blob transcripts, native roster names, and scheduled automations', async () => {
+    const tmp = makeTempDir();
+    const alphabet = 'abcdefghijklmnopqrstuvwxyz234567';
+    const encodeBase32 = (input: string): string => {
+      const buf = Buffer.from(input, 'utf8');
+      let bits = 0;
+      let val = 0;
+      let out = '';
+      for (const byte of buf) {
+        val = (val << 8) | byte;
+        bits += 8;
+        while (bits >= 5) {
+          out += alphabet[(val >>> (bits - 5)) & 31];
+          bits -= 5;
+        }
+      }
+      if (bits > 0) {
+        out += alphabet[(val << (5 - bits)) & 31];
+      }
+      return out;
+    };
+
+    const botId = 'bot-uuid-001';
+    const rosterFile = path.join(tmp, `${encodeBase32('v1.acct.roster.last-roster')}.blob`);
+    const transcriptFile = path.join(tmp, `${encodeBase32(`v1.acct.transcript.replicas.${botId}`)}.blob`);
+    const autosFile = path.join(tmp, `${encodeBase32('v1.acct.automations.last-listed')}.blob`);
+
+    expect(decodeBase32Filename(path.basename(transcriptFile))).toBe(
+      `v1.acct.transcript.replicas.${botId}`,
+    );
+
+    fs.writeFileSync(
+      rosterFile,
+      JSON.stringify({
+        value: {
+          rows: [
+            {
+              id: botId,
+              name: 'Morning Briefing Bot',
+              title: 'Morning Briefing Bot',
+              description: 'Daily news and calendar triage',
+              path: '/tmp/briefings',
+              createdAt: 1765890000000,
+              updatedAt: 1765900000000,
+            },
+          ],
+        },
+      }),
+    );
+
+    fs.writeFileSync(
+      transcriptFile,
+      JSON.stringify({
+        value: {
+          persistedAt: 1765900100000,
+          entries: [
+            { seq: 1, kind: 'message', role: 'user', content: 'Summarize today’s priorities', timestampMs: 1765900001000 },
+            {
+              seq: 2,
+              kind: 'send-message',
+              timestampMs: 1765900005000,
+              message: { type: 'text', content: 'Top 3 priorities: review PR, ship Braid, prep demo.' },
+            },
+            {
+              seq: 3,
+              kind: 'user-attachment',
+              timestampMs: 1765900010000,
+              file_name: 'roadmap.pdf',
+              file_path: '/tmp/roadmap.pdf',
+            },
+            {
+              seq: 4,
+              kind: 'voice-call',
+              timestampMs: 1765900020000,
+              conversation: { summary: 'Quick voice check-in on release timeline.' },
+            },
+          ],
+        },
+      }),
+    );
+
+    fs.writeFileSync(
+      autosFile,
+      JSON.stringify({
+        value: {
+          agents: [
+            {
+              agentId: botId,
+              automations: [
+                {
+                  id: 'auto-1',
+                  name: 'Weekday 8 AM Digest',
+                  isEnabled: true,
+                  triggerDescription: 'Every weekday at 8:00 AM',
+                  prompt: 'Check calendar and summarize urgent emails.',
+                  lastRunAt: 1765900200000,
+                },
+              ],
+            },
+          ],
+        },
+      }),
+    );
+
+    const adapter = new GrokBotAdapter([tmp]);
+    expect(adapter.matchesFile(rosterFile)).toBe(false);
+    expect(adapter.matchesFile(transcriptFile)).toBe(true);
+    expect(adapter.matchesFile(autosFile)).toBe(true);
+
+    const resTranscript = await adapter.ingestFile(transcriptFile, null);
+    expect(resTranscript?.kind).toBe('threads');
+    if (resTranscript?.kind === 'threads') {
+      expect(resTranscript.threads).toHaveLength(1);
+      const t = resTranscript.threads[0];
+      expect(t.harness).toBe('grok-bot');
+      expect(t.externalId).toBe(botId);
+      expect(t.title).toBe('Morning Briefing Bot');
+      expect(t.metadata).toMatchObject({ native_title: 'Morning Briefing Bot', title_source: 'native' });
+      expect(t.turns).toHaveLength(4);
+      expect(t.turns[1].role).toBe('assistant');
+      expect(t.turns[1].content).toContain('Top 3 priorities');
+      expect(t.turns[2].content).toContain('roadmap.pdf');
+      expect(t.turns[3].content).toContain('Voice Call Summary');
+    }
+
+    const resAutos = await adapter.ingestFile(autosFile, null);
+    expect(resAutos?.kind).toBe('threads');
+    if (resAutos?.kind === 'threads') {
+      expect(resAutos.threads).toHaveLength(1);
+      const t = resAutos.threads[0];
+      expect(t.threadKind).toBe('task');
+      expect(t.externalId).toBe(`automations:${botId}`);
+      expect(t.title).toBe('Morning Briefing Bot — Automations & Routines');
+      expect(t.metadata).toMatchObject({ parent_external_id: botId, automation_count: 1 });
+      expect(t.turns[0].content).toContain('Weekday 8 AM Digest');
+    }
+  });
+
+  it('parses Claude Duet channel JSON, resolves native bot names, and links cmsg sub-threads', async () => {
+    const tmp = makeTempDir();
+    const threadsDir = path.join(tmp, 'acct-1', 'claude.ai', 'orgs', 'org-1', 'aibo-threads');
+    fs.mkdirSync(threadsDir, { recursive: true });
+
+    const chanSuffix = '0123456789abcdef01234567';
+    const chanId = `chan_${chanSuffix}`;
+    const subId = `cmsg_${chanSuffix}9999`;
+
+    const plistJson = path.join(tmp, 'prefs.json');
+    const agentsBlob = Buffer.from(
+      JSON.stringify([
+        {
+          channelId: chanId,
+          writtenName: 'Research Assistant Bot',
+          purpose: 'Track papers and product ideas',
+          projectSource: '/tmp/research',
+        },
+      ]),
+      'utf8',
+    ).toString('base64');
+    const channelsBlob = Buffer.from(
+      JSON.stringify([
+        { id: chanId, name: 'Research Channel', color: 'coral', icon: 'sparkle', made_at: '2026-12-10T09:00:00Z' },
+      ]),
+      'utf8',
+    ).toString('base64');
+    fs.writeFileSync(
+      plistJson,
+      JSON.stringify({
+        'acct/org/Aibo-Agents': agentsBlob,
+        'acct/org/Aibo-Channels-Kept': channelsBlob,
+      }),
+    );
+
+    const chanFile = path.join(threadsDir, `${chanId}.json`);
+    fs.writeFileSync(
+      chanFile,
+      JSON.stringify({
+        conversation_id: chanId,
+        row_marks: { runs: [{ id: 'r1' }, { id: 'r2' }] },
+        messages: [
+          {
+            index: 0,
+            sender: 'human',
+            created_at: '2026-12-18T10:00:00Z',
+            content: [{ type: 'text', text: 'Track AI harness updates this week' }],
+            attachments: [{ file_name: 'notes.md' }],
+          },
+          {
+            index: 1,
+            sender: 'assistant',
+            created_at: '2026-12-18T10:00:12Z',
+            content: [{ type: 'text', text: 'On it — I will check every morning and log summaries.' }],
+          },
+        ],
+      }),
+    );
+
+    const subFile = path.join(threadsDir, `${subId}.json`);
+    fs.writeFileSync(
+      subFile,
+      JSON.stringify({
+        conversation_id: subId,
+        messages: [
+          {
+            index: 0,
+            sender: 'human',
+            created_at: '2026-12-18T11:00:00Z',
+            content: [{ type: 'text', text: 'Deep dive on MCP local bridges' }],
+          },
+          {
+            index: 1,
+            sender: 'assistant',
+            created_at: '2026-12-18T11:00:10Z',
+            content: [{ type: 'text', text: 'Local stdio MCP + Markdown folder bridges pair nicely.' }],
+          },
+        ],
+      }),
+    );
+
+    const adapter = new ClaudeDuetAdapter([tmp], plistJson);
+    expect(adapter.matchesFile(chanFile)).toBe(true);
+    expect(adapter.matchesFile(subFile)).toBe(true);
+
+    const resChan = await adapter.ingestFile(chanFile, null);
+    expect(resChan?.kind).toBe('threads');
+    if (resChan?.kind === 'threads') {
+      const t = resChan.threads[0];
+      expect(t.harness).toBe('claude-duet');
+      expect(t.title).toBe('Research Assistant Bot');
+      expect(t.projectPath).toBe('/tmp/research');
+      expect(t.metadata).toMatchObject({
+        native_title: 'Research Assistant Bot',
+        title_source: 'native',
+        routine_run_count: 2,
+      });
+      expect(t.turns).toHaveLength(2);
+      expect(t.turns[0].content).toContain('notes.md');
+    }
+
+    const resSub = await adapter.ingestFile(subFile, null);
+    expect(resSub?.kind).toBe('threads');
+    if (resSub?.kind === 'threads') {
+      const t = resSub.threads[0];
+      expect(t.externalId).toBe(subId);
+      expect(t.title).toBe('Research Assistant Bot — Deep dive on MCP local bridges');
+      expect(t.metadata).toMatchObject({
+        is_subthread: true,
+        parent_external_id: chanId,
+      });
+    }
   });
 });

@@ -46,9 +46,11 @@ export function defaultConfig(): BraidConfig {
     enabledAdapters: [
       'antigravity',
       'claude-code',
+      'claude-duet',
       'codex',
       'gemini-cli',
       'cursor',
+      'grok-bot',
       'gemini-bridge',
       'room-bridge',
       'exports',

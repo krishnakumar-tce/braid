@@ -20,6 +20,12 @@ export class IngestionService {
   private draining = false;
   private statusMap = new Map<string, AdapterRuntimeStatus>();
   private debounceTimers = new Map<string, NodeJS.Timeout>();
+  private pendingParentLinks: Array<{
+    harness: string;
+    childId: string;
+    parentExternalId: string;
+    note: string;
+  }> = [];
 
   constructor(
     private readonly store: BraidStore,
@@ -108,10 +114,52 @@ export class IngestionService {
       if (outcome.kind === 'threads') {
         const isBulk = outcome.threads.length > 1;
         for (const threadInput of outcome.threads) {
-          await this.store.upsertThreadWithTurns({
+          const saved = await this.store.upsertThreadWithTurns({
             ...threadInput,
             skipBridgeIndex: isBulk,
           });
+          const parentExtId =
+            typeof threadInput.metadata?.parent_external_id === 'string'
+              ? threadInput.metadata.parent_external_id
+              : null;
+          if (parentExtId && parentExtId !== saved.externalId) {
+            const note = saved.threadKind === 'task' ? 'Bot automations & routines' : 'Bot sub-thread';
+            const parent = this.store.getThreadByExternalId(saved.harness, parentExtId);
+            if (parent) {
+              try {
+                this.store.linkThreads(parent.id, saved.id, 'branched_from', note);
+              } catch {
+                // ignore duplicate edge errors
+              }
+            } else if (!this.pendingParentLinks.some((p) => p.childId === saved.id)) {
+              this.pendingParentLinks.push({
+                harness: saved.harness,
+                childId: saved.id,
+                parentExternalId: parentExtId,
+                note,
+              });
+            }
+          }
+
+          if (saved.externalId && this.pendingParentLinks.length > 0) {
+            const remaining: typeof this.pendingParentLinks = [];
+            for (const pending of this.pendingParentLinks) {
+              if (
+                pending.harness === saved.harness &&
+                pending.parentExternalId === saved.externalId &&
+                pending.childId !== saved.id
+              ) {
+                try {
+                  this.store.linkThreads(saved.id, pending.childId, 'branched_from', pending.note);
+                } catch {
+                  // ignore duplicate edge errors
+                }
+              } else {
+                remaining.push(pending);
+              }
+            }
+            this.pendingParentLinks = remaining;
+          }
         }
         if (isBulk) {
           this.store.refreshBridgeIndex();
@@ -151,7 +199,7 @@ export class IngestionService {
   }
 
   private walkDirectory(dir: string, adapter: HarnessAdapter, depth = 0): string[] {
-    if (depth > 6 || !fs.existsSync(dir)) return [];
+    if (depth > 8 || !fs.existsSync(dir)) return [];
     const results: string[] = [];
     let entries: fs.Dirent[];
     try {
@@ -203,7 +251,7 @@ export class IngestionService {
       const watcher = chokidar.watch(existingPaths, {
         ignoreInitial: true,
         persistent: true,
-        depth: 6,
+        depth: 8,
         ignored: /(^|[/\\])(\.git|node_modules|processed)([/\\]|$)/,
         awaitWriteFinish: {
           stabilityThreshold: 300,

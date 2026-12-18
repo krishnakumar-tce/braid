@@ -65,6 +65,20 @@ const HARNESS_MAP: Record<string, HarnessMeta> = {
     accent: '#0284c7',
     sourceHint: 'Local sessions',
   },
+  'grok-bot': {
+    id: 'grok-bot',
+    label: 'Grok Bot',
+    shortLabel: 'Grok Bot',
+    accent: '#0f172a',
+    sourceHint: 'Local persistence',
+  },
+  'claude-duet': {
+    id: 'claude-duet',
+    label: 'Claude Duet',
+    shortLabel: 'Claude Duet',
+    accent: '#c2593a',
+    sourceHint: 'Group Container',
+  },
   user: {
     id: 'user',
     label: 'You',
@@ -77,6 +91,8 @@ const HARNESS_MAP: Record<string, HarnessMeta> = {
 export function getHarnessMeta(harness: string): HarnessMeta {
   const key = harness.toLowerCase();
   if (HARNESS_MAP[key]) return HARNESS_MAP[key];
+  if (key.includes('grok')) return HARNESS_MAP['grok-bot'];
+  if (key.includes('duet') || key.includes('aibo')) return HARNESS_MAP['claude-duet'];
   if (key.includes('claude')) return HARNESS_MAP['claude-code'];
   if (key.includes('gpt') || key.includes('openai')) return HARNESS_MAP.chatgpt;
   if (key.includes('codex')) return HARNESS_MAP.codex;
@@ -102,6 +118,52 @@ interface HarnessIconProps {
 
 function HarnessGlyph({ harness, size }: { harness: string; size: number }) {
   const key = harness.toLowerCase();
+
+  // Grok Bot (minimalist orbital ring & diagonal slash emblem)
+  if (key.includes('grok')) {
+    return (
+      <svg width={size} height={size} viewBox="0 0 32 32" fill="none" aria-hidden="true">
+        <path
+          d="M23.5 11.2 A9.5 9.5 0 1 0 25.3 18.2"
+          stroke="currentColor"
+          strokeWidth="2.7"
+          strokeLinecap="round"
+        />
+        <line
+          x1="9.5"
+          y1="23.5"
+          x2="25.5"
+          y2="7.5"
+          stroke="currentColor"
+          strokeWidth="2.8"
+          strokeLinecap="round"
+        />
+        <circle cx="24.2" cy="21.8" r="2.2" fill="currentColor" />
+      </svg>
+    );
+  }
+
+  // Claude Duet (dual companion warm coral starbursts)
+  if (key.includes('duet') || key.includes('aibo')) {
+    return (
+      <svg width={size} height={size} viewBox="0 0 32 32" fill="none" aria-hidden="true">
+        <g stroke="#df6c44" strokeWidth="2.2" strokeLinecap="round">
+          <line x1="12.5" y1="6.5" x2="12.5" y2="23.5" />
+          <line x1="4" y1="15" x2="21" y2="15" />
+          <line x1="6.5" y1="9" x2="18.5" y2="21" />
+          <line x1="18.5" y1="9" x2="6.5" y2="21" />
+        </g>
+        <circle cx="12.5" cy="15" r="2.1" fill="#df6c44" />
+        <g stroke="#f59e0b" strokeWidth="1.9" strokeLinecap="round">
+          <line x1="23.5" y1="15.5" x2="23.5" y2="26.5" />
+          <line x1="18" y1="21" x2="29" y2="21" />
+          <line x1="19.8" y1="17.3" x2="27.2" y2="24.7" />
+          <line x1="27.2" y1="17.3" x2="19.8" y2="24.7" />
+        </g>
+        <circle cx="23.5" cy="21" r="1.5" fill="#f59e0b" />
+      </svg>
+    );
+  }
 
   // Claude (warm coral starburst)
   if (key.includes('claude')) {

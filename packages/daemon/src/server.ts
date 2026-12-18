@@ -141,6 +141,7 @@ export class BraidDaemon {
 
     app.get('/api/stats', (c) => {
       const mcpShimPath = path.resolve(__dirname, '..', '..', 'mcp-shim', 'dist', 'cli.js');
+      const cliPath = path.resolve(__dirname, 'cli.js');
       return c.json({
         stats: this.store.getStats(),
         adapters: this.ingestion.getAdapterStatuses(),
@@ -152,6 +153,7 @@ export class BraidDaemon {
         setup: {
           nodePath: process.execPath,
           mcpShimPath,
+          cliPath,
         },
       });
     });

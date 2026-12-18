@@ -11,6 +11,8 @@ const TARGET_APPS = [
   { id: 'codex', label: 'Codex' },
   { id: 'antigravity', label: 'Antigravity' },
   { id: 'gemini-mac', label: 'Gemini' },
+  { id: 'grok-bot', label: 'Grok Bot' },
+  { id: 'claude-duet', label: 'Claude Duet' },
 ];
 
 interface ContinueInModalProps {

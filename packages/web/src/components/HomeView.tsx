@@ -20,6 +20,8 @@ const AUTO_SYNCED_APPS = [
   { id: 'claude-code', label: 'Claude Code', note: 'Code tab & CLI' },
   { id: 'cursor', label: 'Cursor', note: 'Workspace SQLite' },
   { id: 'codex', label: 'Codex', note: 'CLI & Mac Codex' },
+  { id: 'grok-bot', label: 'Grok Bot', note: 'Bot transcripts & routines' },
+  { id: 'claude-duet', label: 'Claude Duet', note: 'Bot channels & threads' },
   { id: 'gemini-cli', label: 'Gemini CLI', note: 'Local chats' },
 ];
 
@@ -192,7 +194,7 @@ export function HomeView({
           <div>
             <h2 className="hero-title">Your local AI hub is ready</h2>
             <p className="hero-next">
-              Start a conversation in Claude, ChatGPT, Cursor, Gemini, or Antigravity — Braid indexes it locally.
+              Start a conversation in Claude, ChatGPT, Cursor, Gemini, Antigravity, Grok Bot, or Claude Duet — Braid indexes it locally.
             </p>
           </div>
         </section>

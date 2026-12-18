@@ -68,6 +68,8 @@ export function ConnectionsView({ stats, onRescan, onCopy }: ConnectionsViewProp
     const cursorAdapter = findAdapter('cursor');
     const codexAdapter = findAdapter('codex');
     const antigravityAdapter = findAdapter('antigravity');
+    const grokBotAdapter = findAdapter('grok-bot');
+    const claudeDuetAdapter = findAdapter('claude-duet');
     const geminiBridgeAdapter = findAdapter('bridge') ?? findAdapter('gemini');
     const exportsAdapter = findAdapter('export') ?? findAdapter('import');
 
@@ -75,6 +77,8 @@ export function ConnectionsView({ stats, onRescan, onCopy }: ConnectionsViewProp
     const curStats = byHarness.get('cursor');
     const cdxStats = byHarness.get('codex');
     const agStats = byHarness.get('antigravity');
+    const grokStats = byHarness.get('grok-bot');
+    const duetStats = byHarness.get('claude-duet');
     const gemStats = byHarness.get('gemini-mac') ?? byHarness.get('gemini-cli');
     const gptStats = byHarness.get('chatgpt');
     const claudeChatStats = byHarness.get('claude-chat');
@@ -137,6 +141,36 @@ export function ConnectionsView({ stats, onRescan, onCopy }: ConnectionsViewProp
         lastError: antigravityAdapter?.lastError ?? null,
       },
       {
+        id: 'grok-bot',
+        harnessKey: 'grok-bot',
+        name: 'Grok Bot',
+        sourceLabel: 'Local persistence',
+        statusKind: (grokStats?.threads ?? 0) > 0 || (grokBotAdapter?.activePaths.length ?? 0) > 0 ? 'connected' : 'warning',
+        statusLabel: (grokStats?.threads ?? 0) > 0 || (grokBotAdapter?.activePaths.length ?? 0) > 0 ? 'Connected' : 'Not detected',
+        lastIndexed: formatRelativeTime(grokStats?.lastUpdatedAt ?? grokBotAdapter?.lastIngestedAt),
+        threads: grokStats?.threads ?? 0,
+        checkpoints: grokStats?.checkpoints ?? 0,
+        watchPaths: grokBotAdapter?.watchPaths ?? ['~/Library/Application Support/Grok Bot/sand-client-persistence'],
+        ingestedCount: grokBotAdapter?.ingestedCount ?? 0,
+        lastError: grokBotAdapter?.lastError ?? null,
+      },
+      {
+        id: 'claude-duet',
+        harnessKey: 'claude-duet',
+        name: 'Claude Duet',
+        sourceLabel: 'Group Container',
+        statusKind: (duetStats?.threads ?? 0) > 0 || (claudeDuetAdapter?.activePaths.length ?? 0) > 0 ? 'connected' : 'warning',
+        statusLabel: (duetStats?.threads ?? 0) > 0 || (claudeDuetAdapter?.activePaths.length ?? 0) > 0 ? 'Connected' : 'Not detected',
+        lastIndexed: formatRelativeTime(duetStats?.lastUpdatedAt ?? claudeDuetAdapter?.lastIngestedAt),
+        threads: duetStats?.threads ?? 0,
+        checkpoints: duetStats?.checkpoints ?? 0,
+        watchPaths: claudeDuetAdapter?.watchPaths ?? [
+          '~/Library/Group Containers/Q6L2SF6YDW.com.anthropic.aibo.macOS.v2/Library/Application Support/com.anthropic.aibo.macOS/accounts',
+        ],
+        ingestedCount: claudeDuetAdapter?.ingestedCount ?? 0,
+        lastError: claudeDuetAdapter?.lastError ?? null,
+      },
+      {
         id: 'gemini-mac',
         harnessKey: 'gemini-mac',
         name: 'Gemini',
@@ -186,6 +220,8 @@ export function ConnectionsView({ stats, onRescan, onCopy }: ConnectionsViewProp
 
   const nodePath = stats?.setup?.nodePath ?? '/opt/homebrew/bin/node';
   const shimPath = stats?.setup?.mcpShimPath ?? '/path/to/braid/packages/mcp-shim/dist/cli.js';
+  const cliPath = stats?.setup?.cliPath ?? '/path/to/braid/packages/daemon/dist/cli.js';
+  const bridgeDir = stats?.paths.bridgeDir ?? '~/braid/bridge';
 
   const makeMcpJson = (harnessId: string) =>
     JSON.stringify(
@@ -203,6 +239,10 @@ export function ConnectionsView({ stats, onRescan, onCopy }: ConnectionsViewProp
     );
 
   const codexToml = `[mcp_servers.braid]\ncommand = "${nodePath}"\nargs = ["${shimPath}", "--harness", "chatgpt"]\n\n[mcp_servers.braid.env]\nBRAID_HARNESS = "chatgpt"`;
+
+  const grokBotSkill = `You have access to my local Braid cross-AI memory hub (which automatically indexes my conversations across ChatGPT, Codex, Claude, Cursor, Gemini, Antigravity, Grok Bot, and Claude Duet).\n\nWhen I ask about a past conversation, decision, or project from another AI tool:\n1. Inspect ${bridgeDir}/INDEX.md and relevant Markdown briefs under ${bridgeDir}/briefs/.\n2. Or run local search:\n   ${nodePath} ${cliPath} search "<query>"\n3. To pin a structured checkpoint back to Braid, write a Markdown file in ${bridgeDir}/checkpoints/ with frontmatter (harness: grok-bot, title: exact bot/thread name).`;
+
+  const claudeDuetSkill = `You have access to my local Braid cross-AI memory hub on this Mac (indexing my conversations across Antigravity, Cursor, Claude Code, Claude Chat, ChatGPT, Codex, Gemini, Grok Bot, and Claude Duet).\n\nWhen I reference past work or ask you to pull context from another AI app:\n1. Read ${bridgeDir}/INDEX.md and matching briefs in ${bridgeDir}/briefs/.\n2. Or query Braid directly via terminal:\n   ${nodePath} ${cliPath} search "<query>"\n3. Your channel transcripts auto-sync into Braid automatically; to save an explicit milestone brief, write a Markdown checkpoint into ${bridgeDir}/checkpoints/ (harness: claude-duet, keeping the exact channel/thread name as the title).`;
 
   return (
     <div className="page-container">
@@ -236,7 +276,7 @@ export function ConnectionsView({ stats, onRescan, onCopy }: ConnectionsViewProp
           className={`underline-tab ${tab === 'mcp' ? 'active' : ''}`}
           onClick={() => setTab('mcp')}
         >
-          MCP setup
+          MCP &amp; Bot setup
         </button>
         <button
           type="button"
@@ -440,13 +480,59 @@ export function ConnectionsView({ stats, onRescan, onCopy }: ConnectionsViewProp
                 type="button"
                 className="btn-soft-sm"
                 style={{ marginLeft: 'auto' }}
-                onClick={() => handleCopySnippet('bridge', 'Bridge folder path', stats?.paths.bridgeDir ?? '~/braid/bridge')}
+                onClick={() => handleCopySnippet('bridge', 'Bridge folder path', bridgeDir)}
               >
                 {copiedId === 'bridge' ? <Check size={13} /> : <Copy size={13} />}
                 Copy path
               </button>
             </div>
-            <pre className="code-snippet">{stats?.paths.bridgeDir ?? '~/braid/bridge'}</pre>
+            <pre className="code-snippet">{bridgeDir}</pre>
+          </div>
+
+          <div className="setup-panel">
+            <div className="setup-panel-head">
+              <HarnessIcon harness="grok-bot" size={26} framed />
+              <div>
+                <strong>Grok Bot — Bot Skill &amp; Context Lookup</strong>
+                <div className="setup-panel-path">
+                  Auto-synced in real time · Paste into any bot&apos;s instructions to query Braid
+                </div>
+              </div>
+              <button
+                type="button"
+                className="btn-soft-sm"
+                style={{ marginLeft: 'auto' }}
+                onClick={() => handleCopySnippet('grok-bot-skill', 'Grok Bot instruction', grokBotSkill)}
+              >
+                {copiedId === 'grok-bot-skill' ? <Check size={13} /> : <Copy size={13} />}
+                Copy skill
+              </button>
+            </div>
+            <pre className="code-snippet code-snippet-wrap">{grokBotSkill}</pre>
+          </div>
+
+          <div className="setup-panel">
+            <div className="setup-panel-head">
+              <HarnessIcon harness="claude-duet" size={26} framed />
+              <div>
+                <strong>Claude Duet — Assistant Skill &amp; Context Lookup</strong>
+                <div className="setup-panel-path">
+                  Auto-synced in real time · Paste into a Duet skill or bot instructions to query Braid
+                </div>
+              </div>
+              <button
+                type="button"
+                className="btn-soft-sm"
+                style={{ marginLeft: 'auto' }}
+                onClick={() =>
+                  handleCopySnippet('claude-duet-skill', 'Claude Duet instruction', claudeDuetSkill)
+                }
+              >
+                {copiedId === 'claude-duet-skill' ? <Check size={13} /> : <Copy size={13} />}
+                Copy skill
+              </button>
+            </div>
+            <pre className="code-snippet code-snippet-wrap">{claudeDuetSkill}</pre>
           </div>
         </div>
       )}

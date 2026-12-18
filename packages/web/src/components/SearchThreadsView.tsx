@@ -10,6 +10,8 @@ const APP_OPTIONS = [
   { id: 'antigravity', label: 'Antigravity' },
   { id: 'claude-code', label: 'Claude Code' },
   { id: 'claude-chat', label: 'Claude Chat' },
+  { id: 'claude-duet', label: 'Claude Duet' },
+  { id: 'grok-bot', label: 'Grok Bot' },
   { id: 'chatgpt', label: 'ChatGPT' },
   { id: 'codex', label: 'Codex' },
   { id: 'cursor', label: 'Cursor' },
@@ -206,11 +208,15 @@ export function SearchThreadsView({
               const isSelected = selectedId === hit.threadId;
               const kindLabel = hit.hasCheckpoint
                 ? 'Checkpoint'
-                : hit.threadKind === 'brief'
-                  ? 'Brief'
-                  : hit.harness === 'cursor' || hit.harness === 'claude-code' || hit.harness === 'codex'
-                    ? 'Code'
-                    : 'Thread';
+                : hit.threadKind === 'task'
+                  ? hit.harness === 'grok-bot'
+                    ? 'Routine'
+                    : 'Task'
+                  : hit.threadKind === 'brief'
+                    ? 'Brief'
+                    : hit.harness === 'cursor' || hit.harness === 'claude-code' || hit.harness === 'codex'
+                      ? 'Code'
+                      : 'Thread';
 
               return (
                 <button

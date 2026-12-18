@@ -260,6 +260,33 @@ export function buildTailoredHandoffPrompt(options: {
     return lines.join('\n');
   }
 
+  if (targetHarness === 'grok-bot' || targetHarness === 'claude-duet') {
+    const appLabel = targetHarness === 'grok-bot' ? 'Grok Bot' : 'Claude Duet';
+    const lines = [
+      `Use your local file/shell access to read the Braid context for "${detail.thread.title}" (${detail.braidUri}) in ~/braid/bridge/INDEX.md and ~/braid/bridge/briefs/.`,
+    ];
+    if (nextTask.trim()) lines.push(`\nNext task for ${appLabel}:\n${nextTask.trim()}`);
+    if (includeCheckpoint && cp?.goal) lines.push(`\nLatest checkpoint goal: ${cp.goal}`);
+    if (includeDecisions && cp && cp.decisions.length > 0) {
+      lines.push(`\nDecisions agreed:\n${cp.decisions.map((d) => `- ${d}`).join('\n')}`);
+    }
+    if (includeQuestions && cp && cp.openQuestions.length > 0) {
+      lines.push(`\nOpen questions:\n${cp.openQuestions.map((q) => `- ${q}`).join('\n')}`);
+    }
+    if (includeFiles && artifacts.length > 0) {
+      lines.push(`\nFiles & artifacts:\n${artifacts.slice(0, 8).map((a) => `- ${a.pathOrUrl}`).join('\n')}`);
+    }
+    if (includeFullConversation && detail.turns.length > 0) {
+      lines.push(
+        `\nIf you need deeper conversation turns (${detail.turns.length} turns), check ~/braid/bridge/briefs/ or search Braid locally.`,
+      );
+    }
+    lines.push(
+      `\nNote: Braid auto-syncs this ${appLabel} conversation automatically. If you want to pin a structured milestone checkpoint, write a Markdown brief to ~/braid/bridge/checkpoints/ keeping the exact thread name verbatim and referencing ${detail.braidUri}.`,
+    );
+    return lines.join('\n');
+  }
+
   const lines = [
     `Pull handoff ${detail.braidUri} ("${detail.thread.title}") from Braid MCP using get_handoff.`,
   ];

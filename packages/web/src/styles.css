@@ -2180,7 +2180,7 @@ textarea {
 
 .modal-card {
   width: 100%;
-  max-width: 530px;
+  max-width: 560px;
   max-height: 90vh;
   background: var(--bg-surface);
   border-radius: 18px;
@@ -2234,7 +2234,7 @@ textarea {
 
 .target-grid {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   gap: 10px;
 }
 
@@ -3138,6 +3138,12 @@ textarea {
   font-size: 12px;
   color: var(--text);
   overflow-x: auto;
+}
+
+.code-snippet-wrap {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.55;
 }
 
 .storage-card p {
