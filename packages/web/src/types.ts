@@ -59,6 +59,17 @@ export interface LineageDto {
   };
 }
 
+export interface LineageChainNodeDto {
+  id: string;
+  harness: string;
+  threadKind: 'chat' | 'task' | 'brief';
+  title: string;
+  updatedAt: string;
+  hasCheckpoint: boolean;
+  roleLabel: string;
+  isCurrent: boolean;
+}
+
 export interface OpenActionDto {
   kind: 'url' | 'terminal-command' | 'reveal-file';
   label: string;
@@ -76,6 +87,7 @@ export interface ThreadDetailDto {
     harness: string;
     threadKind: 'chat' | 'task' | 'brief';
     externalId: string | null;
+    sourcePath?: string | null;
     title: string;
     workspace: string;
     projectPath: string | null;
@@ -90,6 +102,7 @@ export interface ThreadDetailDto {
   checkpoints: CheckpointDto[];
   turns: TurnDto[];
   lineage: LineageDto[];
+  lineageChain?: LineageChainNodeDto[];
 }
 
 export interface StatsDto {
@@ -119,6 +132,47 @@ export interface StatsDto {
     bridgeDir: string;
     importsDir: string;
   };
+  setup?: {
+    nodePath: string;
+    mcpShimPath: string;
+  };
+}
+
+export interface ProjectDto {
+  slug: string;
+  name: string;
+  queryHint: string;
+  source: 'custom' | 'workspace';
+  threadCount: number;
+  checkpointCount: number;
+  roomCount: number;
+  lastUpdatedAt: string | null;
+  createdAt: string;
+}
+
+export interface HomeActivityItemDto {
+  kind: 'thread' | 'room';
+  id: string;
+  slug?: string;
+  title: string;
+  subtitle: string;
+  harnesses: string[];
+  workspace: string;
+  hasCheckpoint: boolean;
+  status?: string;
+  updatedAt: string;
+}
+
+export interface HomeFeedDto {
+  hero: {
+    thread: ThreadDetailDto['thread'];
+    braidUri: string;
+    checkpoint: CheckpointDto | null;
+    snippet: string;
+    lineageChain: LineageChainNodeDto[];
+  } | null;
+  recentActivity: HomeActivityItemDto[];
+  projects: ProjectDto[];
 }
 
 export interface CliRunnerDto {

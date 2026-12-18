@@ -154,5 +154,12 @@ export function initializeDatabase(db: Database.Database): void {
     );
 
     CREATE INDEX IF NOT EXISTS idx_room_posts_room_seq ON room_posts(room_id, seq ASC);
+
+    CREATE TABLE IF NOT EXISTS projects (
+      slug       TEXT PRIMARY KEY,
+      name       TEXT NOT NULL,
+      query_hint TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
   `);
 }

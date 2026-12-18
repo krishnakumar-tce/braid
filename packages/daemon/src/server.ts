@@ -140,6 +140,7 @@ export class BraidDaemon {
     });
 
     app.get('/api/stats', (c) => {
+      const mcpShimPath = path.resolve(__dirname, '..', '..', 'mcp-shim', 'dist', 'cli.js');
       return c.json({
         stats: this.store.getStats(),
         adapters: this.ingestion.getAdapterStatuses(),
@@ -148,7 +149,37 @@ export class BraidDaemon {
           bridgeDir: this.paths.bridgeDir,
           importsDir: this.paths.importsDir,
         },
+        setup: {
+          nodePath: process.execPath,
+          mcpShimPath,
+        },
       });
+    });
+
+    app.get('/api/home', (c) => {
+      return c.json(this.store.getHomeFeed());
+    });
+
+    app.get('/api/projects', (c) => {
+      return c.json({ projects: this.store.listProjects() });
+    });
+
+    app.post('/api/projects', async (c) => {
+      const body = (await c.req.json()) as { name?: string; queryHint?: string };
+      if (!body.name || !body.name.trim()) {
+        return c.json({ error: 'Project name is required' }, 400);
+      }
+      const project = this.store.createProject({
+        name: body.name,
+        queryHint: body.queryHint,
+      });
+      return c.json({ project });
+    });
+
+    app.delete('/api/projects/:slug', (c) => {
+      const deleted = this.store.deleteProject(c.req.param('slug'));
+      if (!deleted) return c.json({ error: 'Project not found' }, 404);
+      return c.json({ ok: true, deleted: true });
     });
 
     app.get('/api/search', async (c) => {
@@ -158,6 +189,7 @@ export class BraidDaemon {
       const threadKind = (c.req.query('threadKind') as ThreadKind | undefined) || undefined;
       const since = c.req.query('since') || undefined;
       const onlyCheckpointed = c.req.query('checkpointed') === 'true';
+      const sort = (c.req.query('sort') as 'relevance' | 'newest' | undefined) || undefined;
       const limit = Number(c.req.query('limit') ?? 12);
 
       const hits = await this.store.searchThreads({
@@ -167,6 +199,7 @@ export class BraidDaemon {
         threadKind,
         since,
         onlyCheckpointed,
+        sort,
         limit: Number.isFinite(limit) ? limit : 12,
       });
 
@@ -206,9 +239,20 @@ export class BraidDaemon {
       if (!detail) return c.json({ error: 'Thread not found' }, 404);
       return c.json({
         ...detail,
+        lineageChain: this.store.getLineageChain(detail.thread.id),
         braidUri: toBraidUri(detail.thread.id),
         openAction: this.resolveOpenAction(detail.thread.id),
       });
+    });
+
+    app.patch('/api/threads/:id', async (c) => {
+      const body = (await c.req.json()) as { workspace?: string };
+      if (!body.workspace) {
+        return c.json({ error: 'workspace is required' }, 400);
+      }
+      const updated = this.store.updateThreadWorkspace(c.req.param('id'), body.workspace);
+      if (!updated) return c.json({ error: 'Thread not found' }, 404);
+      return c.json({ thread: updated });
     });
 
     app.get('/api/threads/:id/handoff', (c) => {

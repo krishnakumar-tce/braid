@@ -419,4 +419,72 @@ describe('@braid/core BraidStore', () => {
       store.close();
     }
   });
+
+  it('supports custom projects, multi-hop lineage chains, rich browse snippets, and home feed', async () => {
+    const tmp = makeTempDir();
+    const store = new BraidStore({
+      dbPath: path.join(tmp, 'braid.db'),
+      embedder: new HashEmbedder(),
+    });
+
+    try {
+      const t1 = await store.upsertThreadWithTurns({
+        harness: 'chatgpt',
+        externalId: 'chain-1',
+        sourceKind: 'import',
+        title: 'Checkout rules brainstorm',
+        updatedAt: '2026-12-16T10:00:00Z',
+        turns: [{ turnIndex: 0, role: 'user', content: 'Let us explore mixed-cart delivery rules.' }],
+      });
+
+      const cp2 = await store.createCheckpoint({
+        harness: 'claude-chat',
+        title: 'Checkout delivery rules review',
+        goal: 'Hide local delivery rates when mixed carts contain ineligible items.',
+        decisions: ['Match every product in collection', 'Hide local rates for mixed carts'],
+        nextStep: 'Confirm merchant checkout settings',
+        continuedFrom: t1.id,
+      });
+
+      const t3 = await store.upsertThreadWithTurns({
+        harness: 'cursor',
+        externalId: 'chain-3',
+        sourceKind: 'watcher',
+        title: 'Implement checkout delivery guard',
+        workspace: 'checkout-app',
+        updatedAt: '2026-12-17T12:00:00Z',
+        turns: [{ turnIndex: 0, role: 'user', content: 'Implemented mixed-cart guard in CartRule.ts.' }],
+      });
+      store.linkThreads(cp2.thread.id, t3.id, 'continued_in', 'Built in Cursor');
+
+      // 1. Multi-hop lineage chain from middle node covers all 3 hops in order
+      const chain = store.getLineageChain(cp2.thread.id);
+      expect(chain.map((n) => n.id)).toEqual([t1.id, cp2.thread.id, t3.id]);
+      expect(chain[1].isCurrent).toBe(true);
+
+      // 2. Custom project groups matching threads across harnesses via queryHint
+      const proj = store.createProject({ name: 'Checkout', queryHint: 'checkout' });
+      expect(proj.threadCount).toBe(3);
+      const projHits = await store.searchThreads({ query: '', workspace: proj.slug, limit: 10 });
+      expect(projHits.length).toBe(3);
+
+      // 3. Rich browse snippet returns checkpoint goal instead of repeating title
+      const cpHit = projHits.find((h) => h.threadId === cp2.thread.id);
+      expect(cpHit?.snippet).toContain('Hide local delivery rates');
+
+      // 4. Home feed surfaces hero with lineage chain & projects
+      const home = store.getHomeFeed();
+      expect(home.hero).not.toBeNull();
+      expect(home.hero!.lineageChain.length).toBe(3);
+      expect(home.projects.some((p) => p.slug === proj.slug)).toBe(true);
+      expect(home.recentActivity.length).toBeGreaterThan(0);
+
+      // 5. Reassign workspace & delete custom project
+      const reassigned = store.updateThreadWorkspace(t1.id, 'checkout-app');
+      expect(reassigned?.workspace).toBe('checkout-app');
+      expect(store.deleteProject(proj.slug)).toBe(true);
+    } finally {
+      store.close();
+    }
+  });
 });

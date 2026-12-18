@@ -1,49 +1,81 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import {
+  ArrowUp,
+  ArrowUpRight,
+  Bookmark,
   BookmarkCheck,
   Check,
+  CheckCircle2,
+  ChevronDown,
   Copy,
-  ExternalLink,
+  GitBranch,
+  MoreHorizontal,
+  Pause,
   Play,
   Plus,
-  Send,
-  Square,
   Trash2,
-  Users,
 } from 'lucide-react';
-import type { CliRunnerDto, RoomDetailDto, RoomDto } from './types';
+import { ConvergingBraid } from './components/BraidedFlow';
+import { getHarnessMeta, HarnessIcon } from './components/HarnessIcon';
+import type { CliRunnerDto, ProjectDto, RoomDetailDto, RoomDto } from './types';
+import {
+  extractBulletsFromMarkdown,
+  extractFirstQuestion,
+  extractHeadlineAndSummary,
+  formatDateTime,
+  formatFullTimestamp,
+  formatRelativeTime,
+} from './utils';
 
 interface RoomsViewProps {
   theme: 'light' | 'dark';
-  formatDateTime: (iso: string) => string;
-  formatFullTimestamp: (iso: string) => string;
+  initialSlug: string | null;
+  autoOpenNewForm?: boolean;
+  projects: ProjectDto[];
   showToast: (msg: string) => void;
   onOpenConsensusThread: (threadId: string) => void;
+  onContinueConsensus: (threadId: string) => void;
+  onRoomsChanged?: () => void;
 }
 
 export function RoomsView({
   theme,
-  formatDateTime,
-  formatFullTimestamp,
+  initialSlug,
+  autoOpenNewForm = false,
+  projects,
   showToast,
   onOpenConsensusThread,
+  onContinueConsensus,
+  onRoomsChanged,
 }: RoomsViewProps) {
   const [rooms, setRooms] = useState<RoomDto[]>([]);
   const [runners, setRunners] = useState<CliRunnerDto[]>([]);
-  const [selectedSlug, setSelectedSlug] = useState<string | null>(null);
+  const [selectedSlug, setSelectedSlug] = useState<string | null>(initialSlug);
   const [detail, setDetail] = useState<RoomDetailDto | null>(null);
-  const [showNewForm, setShowNewForm] = useState(false);
+  const [showNewForm, setShowNewForm] = useState(autoOpenNewForm);
   const [newTitle, setNewTitle] = useState('');
   const [newTopic, setNewTopic] = useState('');
+  const [newWorkspace, setNewWorkspace] = useState('');
   const [selectedParticipants, setSelectedParticipants] = useState<string[]>([]);
   const [rounds, setRounds] = useState(2);
   const [synthesize, setSynthesize] = useState(true);
   const [userMessage, setUserMessage] = useState('');
   const [posting, setPosting] = useState(false);
-  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [viewMode, setViewMode] = useState<'summary' | 'posts'>('summary');
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [topicExpanded, setTopicExpanded] = useState(false);
+  const [expandedAgreed, setExpandedAgreed] = useState<number | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const prevPostCountRef = useRef<number>(0);
+
+  useEffect(() => {
+    if (initialSlug) setSelectedSlug(initialSlug);
+  }, [initialSlug]);
+
+  useEffect(() => {
+    if (autoOpenNewForm) setShowNewForm(true);
+  }, [autoOpenNewForm]);
 
   const fetchRunners = useCallback(async () => {
     const res = await fetch('/api/runners');
@@ -70,8 +102,7 @@ export function RoomsView({
   const fetchRoomDetail = useCallback(async (slug: string) => {
     const res = await fetch(`/api/rooms/${encodeURIComponent(slug)}`);
     if (res.ok) {
-      const data = (await res.json()) as RoomDetailDto;
-      setDetail(data);
+      setDetail((await res.json()) as RoomDetailDto);
     }
   }, []);
 
@@ -83,11 +114,13 @@ export function RoomsView({
   useEffect(() => {
     if (selectedSlug) {
       prevPostCountRef.current = 0;
+      setViewMode('summary');
+      setMenuOpen(false);
+      setTopicExpanded(false);
       void fetchRoomDetail(selectedSlug);
     }
   }, [selectedSlug, fetchRoomDetail]);
 
-  // Poll live while a debate is running or room is open
   const isDebating = Boolean(detail?.debate?.running || detail?.room.status === 'debating');
   useEffect(() => {
     if (!selectedSlug) return;
@@ -99,21 +132,18 @@ export function RoomsView({
     return () => clearInterval(timer);
   }, [selectedSlug, isDebating, fetchRoomDetail, fetchRooms]);
 
-  // Auto-scroll to bottom when new posts arrive
   useEffect(() => {
     const count = detail?.posts.length ?? 0;
-    if (count > prevPostCountRef.current && scrollRef.current) {
+    if (viewMode === 'posts' && count > prevPostCountRef.current && scrollRef.current) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
     prevPostCountRef.current = count;
-  }, [detail?.posts.length, detail?.room.id]);
+  }, [detail?.posts.length, detail?.room.id, viewMode]);
 
-  const copyPrompt = async (key: string, text: string, label: string) => {
+  const copyPrompt = async (text: string, label: string) => {
     try {
       await navigator.clipboard.writeText(text);
-      setCopiedKey(key);
       showToast(`Copied ${label}`);
-      setTimeout(() => setCopiedKey((p) => (p === key ? null : p)), 1500);
     } catch {
       showToast('Clipboard permission denied');
     }
@@ -128,15 +158,18 @@ export function RoomsView({
       body: JSON.stringify({
         title: newTitle.trim(),
         topic: newTopic.trim() || newTitle.trim(),
+        workspace: newWorkspace || 'default',
       }),
     });
     if (res.ok) {
       const data = (await res.json()) as { room: RoomDto };
       setNewTitle('');
       setNewTopic('');
+      setNewWorkspace('');
       setShowNewForm(false);
       await fetchRooms();
       setSelectedSlug(data.room.slug);
+      onRoomsChanged?.();
       showToast(`Created room://${data.room.slug}`);
     }
   };
@@ -174,7 +207,7 @@ export function RoomsView({
   const handleStopDebate = async () => {
     if (!detail) return;
     await fetch(`/api/rooms/${encodeURIComponent(detail.room.slug)}/stop`, { method: 'POST' });
-    showToast('Debate stopped');
+    showToast('Debate paused');
     await Promise.all([fetchRoomDetail(detail.room.slug), fetchRooms()]);
   };
 
@@ -212,6 +245,7 @@ export function RoomsView({
     if (res.ok && data.threadId) {
       showToast(`Saved consensus checkpoint (${data.braidUri})`);
       await Promise.all([fetchRoomDetail(detail.room.slug), fetchRooms()]);
+      onRoomsChanged?.();
     } else {
       showToast(data.error ?? 'Failed to save consensus checkpoint');
     }
@@ -234,324 +268,642 @@ export function RoomsView({
       const remaining = rooms.filter((r) => r.slug !== slugToDelete);
       setRooms(remaining);
       setSelectedSlug(remaining.length > 0 ? remaining[0].slug : null);
+      onRoomsChanged?.();
     } else {
       showToast('Failed to delete room');
     }
   };
 
-  return (
-    <div className="main-grid">
-      <aside className="results-pane">
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '4px 4px 8px' }}>
-          <strong style={{ fontSize: 13, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-            <Users size={14} />
-            Collaboration Rooms ({rooms.length})
-          </strong>
-          <button className="btn btn-primary" onClick={() => setShowNewForm((v) => !v)}>
-            <Plus size={14} />
-            New Room
-          </button>
-        </div>
+  // Derive 3-step stepper state & side-by-side / consensus summaries from real room posts
+  const debateAnalysis = useMemo(() => {
+    const posts = detail?.posts ?? [];
+    const nonUserPosts = posts.filter((p) => p.authorHarness !== 'user');
+    const proposals = nonUserPosts.filter((p) => p.postKind === 'proposal' || p.roundNumber === 1);
+    const critiques = nonUserPosts.filter(
+      (p) => p.postKind === 'critique' || p.postKind === 'counter' || (p.roundNumber ?? 0) >= 2,
+    );
+    const synthesis = [...posts].reverse().find((p) => p.postKind === 'synthesis') ?? null;
 
-        {showNewForm && (
-          <form className="new-room-form" onSubmit={(e) => void handleCreateRoom(e)}>
+    const isConverged =
+      detail?.room.status === 'converged' || Boolean(detail?.room.consensusThreadId) || Boolean(synthesis);
+    const phase = detail?.debate?.phase ?? 'idle';
+
+    // Step states: 'done' | 'active' | 'pending'
+    const step1 =
+      proposals.length > 0 || isConverged || phase === 'critiquing' || phase === 'synthesizing'
+        ? 'done'
+        : isDebating
+          ? 'active'
+          : 'pending';
+    const step2 =
+      isConverged || phase === 'synthesizing'
+        ? 'done'
+        : critiques.length > 0 || phase === 'critiquing'
+          ? 'active'
+          : 'pending';
+    const step3 = isConverged ? 'active' : phase === 'synthesizing' ? 'active' : 'pending';
+
+    // Side-by-side comparison columns (top 2 AI participants)
+    const aiParticipants = Array.from(
+      new Set(
+        (detail?.room.participants ?? [])
+          .concat(nonUserPosts.map((p) => p.authorHarness))
+          .filter((h) => h && h !== 'user'),
+      ),
+    ).slice(0, 2);
+
+    const columns = aiParticipants.map((harness) => {
+      const ownProposal =
+        proposals.find((p) => p.authorHarness === harness) ??
+        nonUserPosts.find((p) => p.authorHarness === harness) ??
+        null;
+      const otherCritique =
+        [...critiques].reverse().find((p) => p.authorHarness !== harness) ?? null;
+      const parsed = ownProposal
+        ? extractHeadlineAndSummary(ownProposal.content)
+        : { headline: 'Waiting for proposal…', summary: '' };
+      const challengeQuote = otherCritique
+        ? extractFirstQuestion([otherCritique]) ?? extractHeadlineAndSummary(otherCritique.content).summary
+        : null;
+
+      return {
+        harness,
+        post: ownProposal,
+        headline: parsed.headline,
+        summary: parsed.summary,
+        challengerHarness: otherCritique?.authorHarness ?? null,
+        challengeQuote,
+      };
+    });
+
+    const openQuestion = extractFirstQuestion(posts);
+    const synthesisParsed = synthesis
+      ? extractHeadlineAndSummary(synthesis.content)
+      : {
+          headline: detail?.room.title ?? 'Consensus brief',
+          summary: detail?.room.topic ?? '',
+        };
+    const agreedBullets = synthesis
+      ? extractBulletsFromMarkdown(synthesis.content)
+      : extractBulletsFromMarkdown(nonUserPosts.map((p) => p.content).join('\n')).slice(0, 4);
+
+    return {
+      step1,
+      step2,
+      step3,
+      isConverged,
+      columns,
+      openQuestion,
+      synthesis,
+      synthesisParsed,
+      agreedBullets,
+      aiParticipants,
+    };
+  }, [detail, isDebating]);
+
+  return (
+    <div className="rooms-shell">
+      {/* Compact Room Switcher Strip */}
+      <div className="rooms-strip">
+        <div className="rooms-strip-pills">
+          {rooms.map((r) => (
+            <button
+              key={r.id}
+              type="button"
+              className={`room-pill ${selectedSlug === r.slug ? 'active' : ''}`}
+              onClick={() => setSelectedSlug(r.slug)}
+            >
+              {r.status === 'debating' && <span className="live-dot-sm" />}
+              {r.status === 'converged' && <CheckCircle2 size={13} className="room-pill-done" />}
+              <span>{r.title}</span>
+              <span className="room-pill-count">{r.postCount}</span>
+            </button>
+          ))}
+        </div>
+        <button type="button" className="btn-outline" onClick={() => setShowNewForm((v) => !v)}>
+          <Plus size={14} />
+          New room
+        </button>
+      </div>
+
+      {/* Inline New Room Creator */}
+      {showNewForm && (
+        <form className="new-room-banner" onSubmit={(e) => void handleCreateRoom(e)}>
+          <div className="new-room-fields">
             <input
-              className="text-input"
-              placeholder="Room title (e.g. Braid Launch Strategy)"
+              className="modal-input"
+              placeholder="Room title (e.g. HS code classification)"
               value={newTitle}
               onChange={(e) => setNewTitle(e.target.value)}
               autoFocus
             />
             <textarea
-              className="text-area"
-              rows={3}
-              placeholder="Topic or question for the AIs to brainstorm & debate..."
+              className="modal-textarea"
+              rows={2}
+              placeholder="Question or design decision for the AI apps to debate…"
               value={newTopic}
               onChange={(e) => setNewTopic(e.target.value)}
             />
-            <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
-              <button type="button" className="btn" onClick={() => setShowNewForm(false)}>
+          </div>
+          <div className="new-room-footer">
+            <select
+              className="filter-select"
+              value={newWorkspace}
+              onChange={(e) => setNewWorkspace(e.target.value)}
+            >
+              <option value="">No project</option>
+              {projects.map((p) => (
+                <option key={p.slug} value={p.slug}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+            <div style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}>
+              <button type="button" className="btn-soft" onClick={() => setShowNewForm(false)}>
                 Cancel
               </button>
-              <button type="submit" className="btn btn-primary">
-                Create Room
+              <button type="submit" className="btn-violet">
+                Create room
               </button>
             </div>
-          </form>
-        )}
-
-        {rooms.length === 0 ? (
-          <div className="empty-state">
-            <img src="/brand/braid-mark.svg" alt="Braid" className="empty-brand-mark" />
-            <strong>No collaboration rooms yet</strong>
-            <p>
-              Click <strong>New Room</strong> above to run a multi-AI debate, or tell Claude /
-              ChatGPT: <em>"Start a Braid room about..."</em>
-            </p>
           </div>
-        ) : (
-          rooms.map((r) => (
-            <div
-              key={r.id}
-              className={`result-card ${selectedSlug === r.slug ? 'selected' : ''}`}
-              onClick={() => setSelectedSlug(r.slug)}
-            >
-              <div className="result-meta">
-                <span className="status-badge" data-status={r.status}>
-                  {r.status === 'debating' && <span className="pulse-dot" style={{ marginRight: 5 }} />}
-                  {r.status}
-                </span>
-                <span className="result-date" title={formatFullTimestamp(r.updatedAt)}>
-                  {formatDateTime(r.updatedAt)}
+        </form>
+      )}
+
+      {/* Room Canvas */}
+      {!detail ? (
+        <div className="empty-center" style={{ padding: 64 }}>
+          <img
+            src={theme === 'dark' ? '/brand/braid-mark-badge-dark.svg' : '/brand/braid-mark-badge.svg'}
+            alt="Braid Rooms"
+            className="empty-brand-badge"
+          />
+          <strong style={{ fontSize: 17 }}>Start a Shared Room</strong>
+          <p style={{ maxWidth: 420 }}>
+            Put Claude, Codex, ChatGPT, and Gemini in the same room to propose independent ideas,
+            challenge each other’s assumptions, and converge on a saved checkpoint.
+          </p>
+          <button type="button" className="btn-violet" onClick={() => setShowNewForm(true)}>
+            <Plus size={15} />
+            Create first room
+          </button>
+        </div>
+      ) : (
+        <div className="room-canvas-wrap">
+          <div className="room-canvas-scroll" ref={scrollRef}>
+            <div className="room-canvas-inner">
+              {/* Breadcrumb */}
+              <div className="breadcrumb-row">
+                <span className="breadcrumb-muted">
+                  Shared rooms
+                  {detail.room.workspace && detail.room.workspace !== 'default'
+                    ? ` / ${detail.room.workspace}`
+                    : ''}
                 </span>
               </div>
-              <div className="result-title">{r.title}</div>
-              <div className="result-snippet">{r.topic}</div>
-              <div className="result-meta" style={{ marginTop: 8, marginBottom: 0 }}>
-                {r.participants.map((p) => (
-                  <span key={p} className="harness-badge" data-harness={p}>
-                    {p}
-                  </span>
-                ))}
-                <span className="result-date">{r.postCount} posts</span>
-              </div>
-            </div>
-          ))
-        )}
-      </aside>
 
-      <main className="room-pane-wrap">
-        {!detail ? (
-          <div className="empty-state">
-            <img
-              src={
-                theme === 'dark'
-                  ? '/brand/braid-mark-badge-dark.svg'
-                  : '/brand/braid-mark-badge.svg'
-              }
-              alt="Braid Rooms"
-              className="empty-brand-badge"
-            />
-            <strong>Select or create a Collaboration Room</strong>
-            <p>
-              Point Claude, ChatGPT, Gemini Mac, Cursor, and Antigravity at the same room — or run
-              an automated multi-round CLI debate right here.
-            </p>
-          </div>
-        ) : (
-          <>
-            <div className="room-scroll" ref={scrollRef}>
-              <div className="detail-header">
-                <div className="result-meta">
-                  <span className="status-badge" data-status={detail.room.status}>
-                    {detail.room.status}
-                  </span>
-                  <span className="uri-pill">{detail.room.roomUri}</span>
-                  <span className="result-date">
-                    {detail.posts.length} posts · updated {formatDateTime(detail.room.updatedAt)}
-                  </span>
-                </div>
-                <h1 className="detail-title">{detail.room.title}</h1>
-                <div style={{ fontSize: 13, color: 'var(--text-muted)', lineHeight: 1.5 }}>
-                  {detail.room.topic}
-                </div>
-
-                <div className="detail-actions">
-                  <button
-                    className="btn"
-                    onClick={() =>
-                      void copyPrompt(
-                        'mcp-room',
-                        `Read Braid room ${detail.room.roomUri}, critique the latest posts without being sycophantic, and post your take using post_to_room.`,
-                        'MCP room prompt',
-                      )
-                    }
-                  >
-                    {copiedKey === 'mcp-room' ? <Check size={14} /> : <Copy size={14} />}
-                    Copy MCP Ping-Pong Prompt
-                  </button>
-                  <button
-                    className="btn"
-                    onClick={() =>
-                      void copyPrompt(
-                        'gemini-room',
-                        `Read rooms/${detail.room.slug}.md in my connected Braid bridge folder and write your critique to rooms/inbox/${detail.room.slug}-reply.md.`,
-                        'Gemini Bridge room prompt',
-                      )
-                    }
-                  >
-                    {copiedKey === 'gemini-room' ? <Check size={14} /> : <Copy size={14} />}
-                    Copy Gemini Mac Prompt
-                  </button>
-                  {detail.room.consensusThreadId ? (
+              {/* Room Title + Status / Actions */}
+              <div className="detail-top-row">
+                <div className="detail-top-left">
+                  <h1 className="page-h1">{detail.room.title}</h1>
+                  <p className={`room-topic-sub ${topicExpanded ? '' : 'is-clamped'}`}>
+                    {detail.room.topic}
+                  </p>
+                  {detail.room.topic.length > 170 && (
                     <button
-                      className="btn btn-primary"
-                      onClick={() => onOpenConsensusThread(detail.room.consensusThreadId!)}
+                      type="button"
+                      className="link-btn-subtle"
+                      onClick={() => setTopicExpanded((v) => !v)}
                     >
-                      <ExternalLink size={14} />
-                      Open Consensus Checkpoint
-                    </button>
-                  ) : (
-                    <button
-                      className="btn"
-                      onClick={() => void handlePromoteCheckpoint()}
-                      disabled={detail.posts.length === 0}
-                    >
-                      <BookmarkCheck size={14} />
-                      Save as Handoff Checkpoint
+                      {topicExpanded ? 'Show less' : 'Read full brief'}
                     </button>
                   )}
-                  <button
-                    className="btn btn-danger"
-                    style={{ marginLeft: 'auto' }}
-                    onClick={() => void handleDeleteRoom()}
-                    title="Delete this room and its posts"
-                  >
-                    <Trash2 size={14} />
-                    Delete Room
-                  </button>
+                </div>
+
+                <div className="detail-top-actions">
+                  {isDebating ? (
+                    <>
+                      <span className="room-live-pill">
+                        <img
+                          src="/brand/braid-mark.svg"
+                          alt=""
+                          className="spiro-inline spiro-spin-slow"
+                        />
+                        Live
+                      </span>
+                      <button
+                        type="button"
+                        className="btn-outline"
+                        onClick={() => void handleStopDebate()}
+                      >
+                        <Pause size={14} />
+                        Pause
+                      </button>
+                    </>
+                  ) : debateAnalysis.isConverged ? (
+                    <>
+                      <span className="room-completed-pill">
+                        <CheckCircle2 size={15} />
+                        Completed
+                      </span>
+                      {detail.room.consensusThreadId ? (
+                        <button
+                          type="button"
+                          className="btn-violet"
+                          onClick={() => onContinueConsensus(detail.room.consensusThreadId!)}
+                        >
+                          Continue in…
+                          <ArrowUpRight size={15} />
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="btn-violet"
+                          onClick={() => void handlePromoteCheckpoint()}
+                        >
+                          <BookmarkCheck size={15} />
+                          Save checkpoint
+                        </button>
+                      )}
+                    </>
+                  ) : null}
+
+                  <div className="popover-anchor">
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      onClick={() => setMenuOpen((v) => !v)}
+                      aria-label="Room actions"
+                    >
+                      <MoreHorizontal size={18} />
+                    </button>
+                    {menuOpen && (
+                      <div className="popover-menu" onMouseLeave={() => setMenuOpen(false)}>
+                        <button
+                          type="button"
+                          className="popover-item"
+                          onClick={() => {
+                            setMenuOpen(false);
+                            void copyPrompt(
+                              `Read Braid room ${detail.room.roomUri}, critique the latest posts without being sycophantic, and post your take using post_to_room.`,
+                              'MCP room prompt',
+                            );
+                          }}
+                        >
+                          <Copy size={14} />
+                          <span>Copy MCP Ping-Pong Prompt</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="popover-item"
+                          onClick={() => {
+                            setMenuOpen(false);
+                            void copyPrompt(
+                              `Read rooms/${detail.room.slug}.md in my connected Braid bridge folder and write your critique to rooms/inbox/${detail.room.slug}-reply.md.`,
+                              'Gemini Bridge prompt',
+                            );
+                          }}
+                        >
+                          <Copy size={14} />
+                          <span>Copy Gemini Mac Prompt</span>
+                        </button>
+                        {!detail.room.consensusThreadId && detail.posts.length > 0 && (
+                          <button
+                            type="button"
+                            className="popover-item"
+                            onClick={() => {
+                              setMenuOpen(false);
+                              void handlePromoteCheckpoint();
+                            }}
+                          >
+                            <BookmarkCheck size={14} />
+                            <span>Save as Consensus Checkpoint</span>
+                          </button>
+                        )}
+                        {detail.room.consensusThreadId && (
+                          <button
+                            type="button"
+                            className="popover-item"
+                            onClick={() => {
+                              setMenuOpen(false);
+                              onOpenConsensusThread(detail.room.consensusThreadId!);
+                            }}
+                          >
+                            <ArrowUpRight size={14} />
+                            <span>Open Consensus Checkpoint</span>
+                          </button>
+                        )}
+                        <div className="popover-divider" />
+                        <button
+                          type="button"
+                          className="popover-item popover-item-danger"
+                          onClick={() => {
+                            setMenuOpen(false);
+                            void handleDeleteRoom();
+                          }}
+                        >
+                          <Trash2 size={14} />
+                          <span>Delete Room</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 </div>
               </div>
 
-              {/* Mode B: Auto-Debate Runner Bar */}
-              <div className={`debate-bar ${isDebating ? 'debate-live' : ''}`}>
-                {isDebating ? (
-                  <>
-                    <img
-                      src="/brand/braid-mark.svg"
-                      alt=""
-                      className="debate-spiro spiro-spin-slow"
+              {/* 3-Step Visual Progress Stepper */}
+              <div className="debate-stepper">
+                <div className={`stepper-item state-${debateAnalysis.step1}`}>
+                  <span className="stepper-dot">
+                    {debateAnalysis.step1 === 'done' && <Check size={11} strokeWidth={3} />}
+                  </span>
+                  <span>Independent proposals</span>
+                </div>
+                <span className="stepper-line" />
+                <div className={`stepper-item state-${debateAnalysis.step2}`}>
+                  <span className="stepper-dot">
+                    {debateAnalysis.step2 === 'done' && <Check size={11} strokeWidth={3} />}
+                  </span>
+                  <span>Challenge</span>
+                </div>
+                <span className="stepper-line" />
+                <div className={`stepper-item state-${debateAnalysis.step3}`}>
+                  <span className="stepper-dot">
+                    {debateAnalysis.step3 === 'done' && <Check size={11} strokeWidth={3} />}
+                  </span>
+                  <span>Consensus brief</span>
+                </div>
+              </div>
+
+              {/* Compact Auto-Debate Controls (when idle / open / want to run another round) */}
+              {!isDebating && (!debateAnalysis.isConverged || viewMode === 'posts') && (
+                <div className="auto-debate-strip">
+                  <span className="auto-debate-label">AUTO-DEBATE</span>
+                  <div className="auto-debate-runners">
+                    {runners.map((runner) => {
+                      const active = selectedParticipants.includes(runner.id);
+                      return (
+                        <button
+                          key={runner.id}
+                          type="button"
+                          className={`runner-chip ${active ? 'active' : ''}`}
+                          disabled={!runner.available}
+                          title={
+                            runner.available
+                              ? `Using ${runner.binaryPath}`
+                              : `Not installed — ${runner.installHint}`
+                          }
+                          onClick={() => toggleParticipant(runner.id)}
+                        >
+                          <HarnessIcon harness={runner.id} size={15} />
+                          <span>{runner.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <select
+                    className="filter-select"
+                    value={rounds}
+                    onChange={(e) => setRounds(Number(e.target.value))}
+                  >
+                    <option value={1}>1 round</option>
+                    <option value={2}>2 rounds</option>
+                    <option value={3}>3 rounds</option>
+                    <option value={4}>4 rounds</option>
+                  </select>
+                  <label className="auto-synth-check">
+                    <input
+                      type="checkbox"
+                      checked={synthesize}
+                      onChange={(e) => setSynthesize(e.target.checked)}
                     />
-                    <strong style={{ fontSize: 13 }}>
-                      Auto-Debate running · Round {detail.debate?.currentRound ?? 1}/
-                      {detail.debate?.totalRounds ?? rounds} ({detail.debate?.phase ?? 'running'})
-                    </strong>
-                    <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                      {detail.debate?.activeParticipants.join(' + ')}
+                    <span>Auto-checkpoint</span>
+                  </label>
+                  <button
+                    type="button"
+                    className="btn-violet btn-sm"
+                    style={{ marginLeft: 'auto' }}
+                    onClick={() => void handleStartDebate()}
+                    disabled={selectedParticipants.length === 0}
+                  >
+                    <Play size={13} />
+                    Run debate
+                  </button>
+                </div>
+              )}
+
+              {detail.debate?.lastError && !isDebating && (
+                <div className="room-error-note">Last run note: {detail.debate.lastError}</div>
+              )}
+
+              {/* MAIN ROOM BODY: Converged Consensus View OR Side-by-Side Debate View OR Full Posts Stream */}
+              {detail.posts.length === 0 ? (
+                <div className="empty-center" style={{ padding: '44px 20px' }}>
+                  <img src="/brand/braid-mark.svg" alt="Braid" className="empty-brand-mark" />
+                  <strong>Room is open and ready</strong>
+                  <p style={{ maxWidth: 440 }}>
+                    Click <strong>Run debate</strong> above to let your local CLIs propose and
+                    challenge each other automatically, or copy the MCP / Gemini prompt from the{' '}
+                    <strong>…</strong> menu.
+                  </p>
+                </div>
+              ) : viewMode === 'summary' && debateAnalysis.isConverged ? (
+                /* SCREEN 5: CONVERGED CONSENSUS BRIEF */
+                <div className="consensus-view">
+                  <section className="consensus-hero-card">
+                    <div className="consensus-hero-left">
+                      <div className="eyebrow-row">
+                        <Bookmark size={14} className="eyebrow-icon" />
+                        <strong>Saved checkpoint</strong>
+                      </div>
+                      <h2 className="consensus-headline">{debateAnalysis.synthesisParsed.headline}</h2>
+                      <p className="consensus-summary">{debateAnalysis.synthesisParsed.summary}</p>
+                    </div>
+                    <ConvergingBraid
+                      participants={debateAnalysis.aiParticipants}
+                      onClickCheckpoint={() => {
+                        if (detail.room.consensusThreadId) {
+                          onOpenConsensusThread(detail.room.consensusThreadId);
+                        }
+                      }}
+                    />
+                  </section>
+
+                  <div className="consensus-columns">
+                    <div className="consensus-agreed">
+                      <h3 className="section-h2" style={{ marginBottom: 14 }}>What we agreed</h3>
+                      {debateAnalysis.agreedBullets.length > 0 ? (
+                        <div className="decision-rows">
+                          {debateAnalysis.agreedBullets.map((item, idx) => (
+                            <button
+                              key={idx}
+                              type="button"
+                              className="decision-row"
+                              onClick={() =>
+                                setExpandedAgreed((prev) => (prev === idx ? null : idx))
+                              }
+                            >
+                              <CheckCircle2 size={18} className="decision-check" />
+                              <span className="decision-text">{item}</span>
+                              <ChevronDown size={15} className="decision-chevron" />
+                            </button>
+                          ))}
+                        </div>
+                      ) : (
+                        <div className="prose-body">
+                          <ReactMarkdown>
+                            {debateAnalysis.synthesis?.content ?? detail.posts[detail.posts.length - 1].content}
+                          </ReactMarkdown>
+                        </div>
+                      )}
+
+                      <button
+                        type="button"
+                        className="link-btn"
+                        style={{ marginTop: 18 }}
+                        onClick={() => setViewMode('posts')}
+                      >
+                        View all {detail.posts.length} posts
+                        <ArrowUpRight size={14} />
+                      </button>
+                    </div>
+
+                    <div className="consensus-side">
+                      <h3 className="section-h2" style={{ marginBottom: 14 }}>Participants</h3>
+                      <div className="consensus-participants-list">
+                        {debateAnalysis.columns.map((col) => (
+                          <div key={col.harness} className="consensus-participant-card">
+                            <div className="debate-col-head">
+                              <HarnessIcon harness={col.harness} size={22} />
+                              <strong>{getHarnessMeta(col.harness).shortLabel}</strong>
+                              <span className="debate-col-role">Proposal</span>
+                            </div>
+                            <div className="consensus-participant-headline">{col.headline}</div>
+                          </div>
+                        ))}
+                      </div>
+                      {detail.room.consensusThreadId && (
+                        <button
+                          type="button"
+                          className="link-btn"
+                          style={{ marginTop: 14 }}
+                          onClick={() => onOpenConsensusThread(detail.room.consensusThreadId!)}
+                        >
+                          Open full checkpoint thread
+                          <ArrowUpRight size={14} />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              ) : viewMode === 'summary' && debateAnalysis.columns.length >= 2 ? (
+                /* SCREEN 4: SIDE-BY-SIDE LIVE DEBATE COMPARISON */
+                <div className="side-by-side-wrap">
+                  <div className="side-by-side-grid">
+                    {debateAnalysis.columns.map((col) => {
+                      const meta = getHarnessMeta(col.harness);
+                      const challengerMeta = col.challengerHarness
+                        ? getHarnessMeta(col.challengerHarness)
+                        : null;
+                      return (
+                        <div key={col.harness} className="debate-column">
+                          <div className="debate-col-head">
+                            <HarnessIcon harness={col.harness} size={24} />
+                            <strong className="debate-col-name">{meta.shortLabel}</strong>
+                            <span className="debate-col-role">Proposal</span>
+                          </div>
+                          <h3 className="debate-col-headline">{col.headline}</h3>
+                          <p className="debate-col-summary">{col.summary}</p>
+
+                          {col.challengeQuote && challengerMeta && (
+                            <div className="debate-challenge-box">
+                              <div className="debate-challenge-who">
+                                <HarnessIcon harness={col.challengerHarness!} size={15} />
+                                <span>{challengerMeta.shortLabel} asks</span>
+                              </div>
+                              <blockquote
+                                className="debate-challenge-quote"
+                                style={{ borderLeftColor: challengerMeta.accent }}
+                              >
+                                “{col.challengeQuote}”
+                              </blockquote>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* Still Open Banner Strip */}
+                  <div className="still-open-strip">
+                    <GitBranch size={15} className="still-open-icon" />
+                    <strong>Still open</strong>
+                    <span className="still-open-text">
+                      {debateAnalysis.openQuestion ||
+                        `${detail.posts.length} posts exchanged · updated ${formatRelativeTime(detail.room.updatedAt)}`}
                     </span>
                     <button
-                      className="btn btn-danger"
+                      type="button"
+                      className="link-btn"
                       style={{ marginLeft: 'auto' }}
-                      onClick={() => void handleStopDebate()}
+                      onClick={() => setViewMode('posts')}
                     >
-                      <Square size={13} />
-                      Stop Debate
+                      View posts ({detail.posts.length})
+                      <ArrowUpRight size={14} />
                     </button>
-                  </>
-                ) : (
-                  <>
-                    <strong style={{ fontSize: 12, color: 'var(--text-muted)' }}>AUTO-DEBATE:</strong>
-                    {runners.map((runner) => (
+                  </div>
+                </div>
+              ) : (
+                /* FULL CHRONOLOGICAL MARKDOWN STREAM */
+                <div className="room-posts-stream">
+                  {detail.posts.length > 0 && (
+                    <div className="stream-toggle-bar">
+                      <span className="conv-count">All {detail.posts.length} room posts</span>
                       <button
-                        key={runner.id}
-                        className={`chip ${selectedParticipants.includes(runner.id) ? 'active' : ''}`}
-                        disabled={!runner.available}
-                        title={
-                          runner.available
-                            ? `Using ${runner.binaryPath}`
-                            : `Not installed — ${runner.installHint}`
-                        }
-                        style={{ opacity: runner.available ? 1 : 0.45 }}
-                        onClick={() => toggleParticipant(runner.id)}
+                        type="button"
+                        className="link-btn"
+                        onClick={() => setViewMode('summary')}
                       >
-                        {runner.available ? '✓ ' : '✗ '}
-                        {runner.label}
+                        ← Back to {debateAnalysis.isConverged ? 'Consensus brief' : 'Side-by-side view'}
                       </button>
-                    ))}
-
-                    <select
-                      className="select-input"
-                      value={rounds}
-                      onChange={(e) => setRounds(Number(e.target.value))}
-                      title="Number of debate rounds"
-                    >
-                      <option value={1}>1 round</option>
-                      <option value={2}>2 rounds</option>
-                      <option value={3}>3 rounds</option>
-                      <option value={4}>4 rounds</option>
-                    </select>
-
-                    <label style={{ fontSize: 12, color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                      <input
-                        type="checkbox"
-                        checked={synthesize}
-                        onChange={(e) => setSynthesize(e.target.checked)}
-                      />
-                      Auto-synthesize checkpoint
-                    </label>
-
-                    <button
-                      className="btn btn-primary"
-                      style={{ marginLeft: 'auto' }}
-                      onClick={() => void handleStartDebate()}
-                      disabled={selectedParticipants.length === 0}
-                    >
-                      <Play size={13} />
-                      Run Auto-Debate
-                    </button>
-                  </>
-                )}
-
-                {detail.debate?.lastError && !isDebating && (
-                  <div style={{ width: '100%', fontSize: 12, color: 'var(--rose)' }}>
-                    Last run error: {detail.debate.lastError}
-                  </div>
-                )}
-              </div>
-
-              {/* Live Room Posts */}
-              <div className="turns-list">
-                {detail.posts.length === 0 ? (
-                  <div className="empty-state" style={{ padding: '48px 20px' }}>
-                    <img src="/brand/braid-mark.svg" alt="Braid" className="empty-brand-mark" />
-                    <strong>Room is open and ready</strong>
-                    <p>
-                      Click <strong>Run Auto-Debate</strong> above to pit your installed CLIs
-                      against each other, or paste the room prompt into Claude Chat / ChatGPT /
-                      Gemini Mac!
-                    </p>
-                  </div>
-                ) : (
-                  detail.posts.map((post) => (
-                    <article
-                      key={post.id}
-                      className={`post-card kind-${post.postKind} author-${post.authorHarness}`}
-                    >
-                      <div className="result-meta">
-                        <span className="uri-pill" style={{ padding: '1px 6px', fontSize: 11 }}>
-                          #{post.seq}
-                        </span>
-                        <span className="harness-badge" data-harness={post.authorHarness}>
-                          {post.authorHarness}
-                        </span>
-                        <span className="cp-badge">{post.postKind}</span>
-                        {post.roundNumber && (
-                          <span className="kind-badge">Round {post.roundNumber}</span>
-                        )}
-                        {post.replyToSeq && (
-                          <span style={{ fontSize: 11, color: 'var(--text-dim)' }}>
-                            replying to #{post.replyToSeq}
+                    </div>
+                  )}
+                  {detail.posts.map((post) => {
+                    const meta = getHarnessMeta(post.authorHarness);
+                    return (
+                      <article
+                        key={post.id}
+                        className={`room-post-card kind-${post.postKind}`}
+                      >
+                        <div className="room-post-head">
+                          <HarnessIcon harness={post.authorHarness} size={20} />
+                          <strong>{meta.label}</strong>
+                          <span className="soft-tag">{post.postKind}</span>
+                          {post.roundNumber && (
+                            <span className="soft-tag">Round {post.roundNumber}</span>
+                          )}
+                          <span className="conv-time" title={formatFullTimestamp(post.createdAt)}>
+                            {formatDateTime(post.createdAt)}
                           </span>
-                        )}
-                        <span className="result-date" title={formatFullTimestamp(post.createdAt)}>
-                          {formatDateTime(post.createdAt)}
-                        </span>
-                      </div>
-                      <div className="turn-body">
-                        <ReactMarkdown>{post.content}</ReactMarkdown>
-                      </div>
-                    </article>
-                  ))
-                )}
-              </div>
+                        </div>
+                        <div className="prose-body">
+                          <ReactMarkdown>{post.content}</ReactMarkdown>
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
             </div>
+          </div>
 
-            {/* Human Interjection Bar */}
-            <form className="composer-bar" onSubmit={(e) => void handlePostAsUser(e)}>
+          {/* Clean Bottom Human Steering Composer */}
+          <form className="room-composer-wrap" onSubmit={(e) => void handlePostAsUser(e)}>
+            <div className="room-composer-box">
               <textarea
-                className="text-area"
+                className="room-composer-input"
                 rows={2}
-                placeholder="Jump into the room as yourself to steer the debate or add constraints (⌘Enter to post)..."
+                placeholder="Steer the room, test an edge case, or add constraints (⌘Enter to send)…"
                 value={userMessage}
                 onChange={(e) => setUserMessage(e.target.value)}
                 onKeyDown={(e) => {
@@ -561,18 +913,21 @@ export function RoomsView({
                   }
                 }}
               />
-              <button
-                type="submit"
-                className="btn btn-primary"
-                disabled={posting || !userMessage.trim()}
-              >
-                <Send size={14} />
-                Post
-              </button>
-            </form>
-          </>
-        )}
-      </main>
+              <div className="room-composer-footer">
+                <span className="composer-at" title="Mention any harness in your note">@</span>
+                <button
+                  type="submit"
+                  className="btn-violet btn-sm"
+                  disabled={posting || !userMessage.trim()}
+                >
+                  Send
+                  <ArrowUp size={14} />
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }

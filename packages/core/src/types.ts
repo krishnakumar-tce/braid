@@ -119,6 +119,54 @@ export interface LineageItem {
   thread: Pick<ThreadRecord, 'id' | 'harness' | 'threadKind' | 'title' | 'updatedAt' | 'hasCheckpoint'>;
 }
 
+export interface LineageChainNode {
+  id: string;
+  harness: HarnessId;
+  threadKind: ThreadKind;
+  title: string;
+  updatedAt: string;
+  hasCheckpoint: boolean;
+  roleLabel: string;
+  isCurrent: boolean;
+}
+
+export interface ProjectRecord {
+  slug: string;
+  name: string;
+  queryHint: string;
+  source: 'custom' | 'workspace';
+  threadCount: number;
+  checkpointCount: number;
+  roomCount: number;
+  lastUpdatedAt: string | null;
+  createdAt: string;
+}
+
+export interface HomeActivityItem {
+  kind: 'thread' | 'room';
+  id: string;
+  slug?: string;
+  title: string;
+  subtitle: string;
+  harnesses: string[];
+  workspace: string;
+  hasCheckpoint: boolean;
+  status?: string;
+  updatedAt: string;
+}
+
+export interface HomeFeed {
+  hero: {
+    thread: ThreadRecord;
+    braidUri: string;
+    checkpoint: CheckpointRecord | null;
+    snippet: string;
+    lineageChain: LineageChainNode[];
+  } | null;
+  recentActivity: HomeActivityItem[];
+  projects: ProjectRecord[];
+}
+
 export interface IngestionCursor {
   sourcePath: string;
   adapterId: string;
@@ -136,6 +184,7 @@ export interface SearchThreadsOptions {
   threadKind?: ThreadKind;
   since?: string;
   onlyCheckpointed?: boolean;
+  sort?: 'relevance' | 'newest';
   limit?: number;
 }
 

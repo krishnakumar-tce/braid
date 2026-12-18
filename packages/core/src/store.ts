@@ -22,10 +22,14 @@ import type {
   EdgeRelation,
   GetHandoffOptions,
   HandoffResult,
+  HomeActivityItem,
+  HomeFeed,
   IngestionCursor,
   InThreadHit,
+  LineageChainNode,
   LineageItem,
   PostToRoomInput,
+  ProjectRecord,
   RoomDetail,
   RoomPostKind,
   RoomPostRecord,
@@ -1016,6 +1020,145 @@ export class BraidStore {
     }));
   }
 
+  private inferRoleLabel(harness: string, threadKind: ThreadKind, hasCheckpoint: boolean, idx: number, total: number): string {
+    if (threadKind === 'brief') return 'Consensus';
+    if (idx === 0 && total > 1) return 'Explore';
+    if (harness === 'claude-chat') return 'Review';
+    if (harness === 'chatgpt' || harness === 'gemini-mac') return idx === 0 ? 'Explore' : 'Refine';
+    if (harness === 'cursor' || harness === 'claude-code' || harness === 'codex') return 'Build';
+    if (harness === 'antigravity') return idx === total - 1 && total > 1 ? 'Verify' : 'Build';
+    if (hasCheckpoint) return 'Checkpoint';
+    return 'Thread';
+  }
+
+  getLineageChain(threadIdRaw: string): LineageChainNode[] {
+    const current = this.getThread(threadIdRaw);
+    if (!current) return [];
+
+    const visited = new Set<string>([current.id]);
+    const upstream: Array<Pick<ThreadRecord, 'id' | 'harness' | 'threadKind' | 'title' | 'updatedAt' | 'hasCheckpoint'>> = [];
+    const downstream: Array<Pick<ThreadRecord, 'id' | 'harness' | 'threadKind' | 'title' | 'updatedAt' | 'hasCheckpoint'>> = [];
+
+    // Walk up to 3 hops upstream
+    let frontierUp = [current.id];
+    for (let depth = 0; depth < 3 && frontierUp.length > 0; depth += 1) {
+      const nextFrontier: string[] = [];
+      for (const tid of frontierUp) {
+        const items = this.getLineage(tid).filter((i) => i.direction === 'upstream');
+        for (const item of items) {
+          if (!visited.has(item.thread.id)) {
+            visited.add(item.thread.id);
+            upstream.unshift(item.thread);
+            nextFrontier.push(item.thread.id);
+          }
+        }
+      }
+      frontierUp = nextFrontier;
+    }
+
+    // Walk up to 3 hops downstream
+    let frontierDown = [current.id];
+    for (let depth = 0; depth < 3 && frontierDown.length > 0; depth += 1) {
+      const nextFrontier: string[] = [];
+      for (const tid of frontierDown) {
+        const items = this.getLineage(tid).filter((i) => i.direction === 'downstream');
+        for (const item of items) {
+          if (!visited.has(item.thread.id)) {
+            visited.add(item.thread.id);
+            downstream.push(item.thread);
+            nextFrontier.push(item.thread.id);
+          }
+        }
+      }
+      frontierDown = nextFrontier;
+    }
+
+    const combined = [
+      ...upstream,
+      {
+        id: current.id,
+        harness: current.harness,
+        threadKind: current.threadKind,
+        title: current.title,
+        updatedAt: current.updatedAt,
+        hasCheckpoint: current.hasCheckpoint,
+      },
+      ...downstream,
+    ];
+
+    return combined.map((node, idx) => ({
+      ...node,
+      roleLabel: this.inferRoleLabel(node.harness, node.threadKind, node.hasCheckpoint, idx, combined.length),
+      isCurrent: node.id === current.id,
+    }));
+  }
+
+  private resolveProjectFilter(workspace?: string): { clause: string; params: unknown[] } | null {
+    if (!workspace || workspace === 'all') return null;
+    const custom = this.db
+      .prepare('SELECT slug, name, query_hint FROM projects WHERE slug = ? OR LOWER(name) = LOWER(?)')
+      .get(workspace, workspace) as { slug: string; name: string; query_hint: string } | undefined;
+
+    if (custom) {
+      const hint = (custom.query_hint || custom.name).trim().toLowerCase();
+      if (hint) {
+        const like = `%${hint.replace(/[\\%_]/g, '\\$&')}%`;
+        return {
+          clause: "(LOWER(t.workspace) = LOWER(?) OR LOWER(t.title) LIKE ? ESCAPE '\\' OR LOWER(t.tags_json) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(t.project_path, '')) LIKE ? ESCAPE '\\')",
+          params: [custom.slug, like, like, like],
+        };
+      }
+      return { clause: 'LOWER(t.workspace) = LOWER(?)', params: [custom.slug] };
+    }
+
+    return { clause: 'LOWER(t.workspace) = LOWER(?)', params: [workspace] };
+  }
+
+  private getThreadSnippetsBatch(threadIds: string[]): Map<string, string> {
+    const map = new Map<string, string>();
+    if (threadIds.length === 0) return map;
+    const placeholders = threadIds.map(() => '?').join(',');
+
+    // Prefer latest checkpoint goal/next_step
+    const cpRows = this.db
+      .prepare(`
+        SELECT thread_id, goal, next_step
+        FROM checkpoints
+        WHERE thread_id IN (${placeholders})
+        ORDER BY updated_at DESC
+      `)
+      .all(...threadIds) as Array<{ thread_id: string; goal: string; next_step: string }>;
+
+    for (const r of cpRows) {
+      if (!map.has(r.thread_id) && r.goal.trim()) {
+        map.set(r.thread_id, makeSnippet(r.goal, '', 180));
+      }
+    }
+
+    const remaining = threadIds.filter((id) => !map.has(id));
+    if (remaining.length > 0) {
+      const remPlaceholders = remaining.map(() => '?').join(',');
+      const turnRows = this.db
+        .prepare(`
+          SELECT t.thread_id, t.content
+          FROM turns t
+          WHERE t.thread_id IN (${remPlaceholders})
+            AND t.turn_index = (
+              SELECT MIN(t2.turn_index) FROM turns t2 WHERE t2.thread_id = t.thread_id AND LENGTH(TRIM(t2.content)) > 0
+            )
+        `)
+        .all(...remaining) as Array<{ thread_id: string; content: string }>;
+
+      for (const r of turnRows) {
+        if (!map.has(r.thread_id) && r.content.trim()) {
+          map.set(r.thread_id, makeSnippet(r.content, '', 180));
+        }
+      }
+    }
+
+    return map;
+  }
+
   // ---------------------------------------------------------------------------
   // Hybrid Search (FTS5 BM25 + sqlite-vec Cosine KNN merged via RRF)
   // ---------------------------------------------------------------------------
@@ -1025,14 +1168,16 @@ export class BraidStore {
     const query = options.query.trim();
 
     if (!query) {
-      return this.listThreads({
+      const threads = this.listThreads({
         harness: options.harness,
         workspace: options.workspace,
         threadKind: options.threadKind,
         since: options.since,
         onlyCheckpointed: options.onlyCheckpointed,
         limit,
-      }).map((t) => ({
+      });
+      const snippets = this.getThreadSnippetsBatch(threads.map((t) => t.id));
+      return threads.map((t) => ({
         threadId: t.id,
         braidUri: toBraidUri(t.id),
         title: t.title,
@@ -1045,7 +1190,7 @@ export class BraidStore {
         projectPath: t.projectPath,
         deepLink: t.deepLink,
         tags: t.tags,
-        snippet: t.title,
+        snippet: snippets.get(t.id) ?? t.title,
         matchedKind: t.hasCheckpoint ? 'checkpoint' : 'turn',
         matchedTurnIndex: null,
         score: 1,
@@ -1055,9 +1200,10 @@ export class BraidStore {
     const filterClauses: string[] = [];
     const filterParams: unknown[] = [];
 
-    if (options.workspace && options.workspace !== 'all') {
-      filterClauses.push('t.workspace = ?');
-      filterParams.push(options.workspace);
+    const projFilter = this.resolveProjectFilter(options.workspace);
+    if (projFilter) {
+      filterClauses.push(projFilter.clause);
+      filterParams.push(...projFilter.params);
     }
     if (options.harness) {
       filterClauses.push('t.harness = ?');
@@ -1286,9 +1432,13 @@ export class BraidStore {
       }
     }
 
-    return Array.from(bestByThread.values())
-      .sort((a, b) => b.score - a.score)
-      .slice(0, limit);
+    const results = Array.from(bestByThread.values());
+    if (options.sort === 'newest') {
+      results.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    } else {
+      results.sort((a, b) => b.score - a.score);
+    }
+    return results.slice(0, limit);
   }
 
   async searchInThread(threadIdRaw: string, query: string, limit = 6): Promise<InThreadHit[]> {
@@ -1667,24 +1817,25 @@ export class BraidStore {
     const clauses: string[] = [];
     const params: unknown[] = [];
 
-    if (filters.workspace && filters.workspace !== 'all') {
-      clauses.push('workspace = ?');
-      params.push(filters.workspace);
+    const projFilter = this.resolveProjectFilter(filters.workspace);
+    if (projFilter) {
+      clauses.push(projFilter.clause);
+      params.push(...projFilter.params);
     }
     if (filters.harness) {
-      clauses.push('harness = ?');
+      clauses.push('t.harness = ?');
       params.push(filters.harness);
     }
     if (filters.threadKind) {
-      clauses.push('thread_kind = ?');
+      clauses.push('t.thread_kind = ?');
       params.push(filters.threadKind);
     }
     if (filters.since) {
-      clauses.push('updated_at >= ?');
+      clauses.push('t.updated_at >= ?');
       params.push(filters.since);
     }
     if (filters.onlyCheckpointed) {
-      clauses.push('has_checkpoint = 1');
+      clauses.push('t.has_checkpoint = 1');
     }
 
     const where = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
@@ -1692,10 +1843,226 @@ export class BraidStore {
     const offset = Math.max(filters.offset ?? 0, 0);
 
     const rows = this.db
-      .prepare(`SELECT * FROM threads ${where} ORDER BY updated_at DESC LIMIT ? OFFSET ?`)
+      .prepare(`SELECT t.* FROM threads t ${where} ORDER BY t.updated_at DESC LIMIT ? OFFSET ?`)
       .all(...params, limit, offset) as RawThreadRow[];
 
     return rows.map(mapThreadRow);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Projects & Home Feed
+  // ---------------------------------------------------------------------------
+
+  listProjects(): ProjectRecord[] {
+    const customRows = this.db
+      .prepare('SELECT slug, name, query_hint, created_at FROM projects ORDER BY created_at ASC')
+      .all() as Array<{ slug: string; name: string; query_hint: string; created_at: string }>;
+
+    const result: ProjectRecord[] = [];
+    const seenSlugs = new Set<string>();
+
+    for (const row of customRows) {
+      const slugLower = row.slug.toLowerCase();
+      seenSlugs.add(slugLower);
+      const filter = this.resolveProjectFilter(row.slug);
+      const statsRow = filter
+        ? (this.db
+            .prepare(`
+              SELECT COUNT(*) AS cnt,
+                     SUM(CASE WHEN t.has_checkpoint = 1 THEN 1 ELSE 0 END) AS cps,
+                     MAX(t.updated_at) AS last_upd
+              FROM threads t
+              WHERE ${filter.clause}
+            `)
+            .get(...filter.params) as { cnt: number; cps: number | null; last_upd: string | null })
+        : { cnt: 0, cps: 0, last_upd: null };
+
+      const roomRow = this.db
+        .prepare('SELECT COUNT(*) AS cnt FROM rooms WHERE LOWER(workspace) = LOWER(?)')
+        .get(row.slug) as { cnt: number };
+
+      result.push({
+        slug: row.slug,
+        name: row.name,
+        queryHint: row.query_hint,
+        source: 'custom',
+        threadCount: statsRow.cnt ?? 0,
+        checkpointCount: statsRow.cps ?? 0,
+        roomCount: roomRow.cnt ?? 0,
+        lastUpdatedAt: statsRow.last_upd ?? null,
+        createdAt: row.created_at,
+      });
+    }
+
+    // Auto-discover real workspaces from indexed threads (excluding 'default' and hidden noise)
+    const wsRows = this.db
+      .prepare(`
+        SELECT workspace,
+               COUNT(*) AS cnt,
+               SUM(CASE WHEN has_checkpoint = 1 THEN 1 ELSE 0 END) AS cps,
+               MAX(updated_at) AS last_upd,
+               MIN(created_at) AS first_created
+        FROM threads
+        WHERE workspace IS NOT NULL
+          AND TRIM(workspace) <> ''
+          AND LOWER(workspace) <> 'default'
+          AND workspace NOT LIKE '.%'
+        GROUP BY workspace
+        ORDER BY cnt DESC, last_upd DESC
+        LIMIT 8
+      `)
+      .all() as Array<{
+      workspace: string;
+      cnt: number;
+      cps: number | null;
+      last_upd: string | null;
+      first_created: string;
+    }>;
+
+    for (const ws of wsRows) {
+      const slug = slugifyRoomName(ws.workspace);
+      if (seenSlugs.has(slug) || seenSlugs.has(ws.workspace.toLowerCase())) continue;
+      seenSlugs.add(slug);
+      const roomRow = this.db
+        .prepare('SELECT COUNT(*) AS cnt FROM rooms WHERE LOWER(workspace) = LOWER(?)')
+        .get(ws.workspace) as { cnt: number };
+      result.push({
+        slug: ws.workspace,
+        name: ws.workspace,
+        queryHint: '',
+        source: 'workspace',
+        threadCount: ws.cnt,
+        checkpointCount: ws.cps ?? 0,
+        roomCount: roomRow.cnt ?? 0,
+        lastUpdatedAt: ws.last_upd,
+        createdAt: ws.first_created,
+      });
+    }
+
+    return result;
+  }
+
+  createProject(input: { name: string; queryHint?: string }): ProjectRecord {
+    const cleanName = input.name.trim();
+    if (!cleanName) throw new Error('Project name is required');
+    const slug = slugifyRoomName(cleanName);
+    const queryHint = (input.queryHint ?? cleanName).trim();
+    const now = new Date().toISOString();
+
+    this.db
+      .prepare(`
+        INSERT INTO projects(slug, name, query_hint, created_at)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT(slug) DO UPDATE SET
+          name = excluded.name,
+          query_hint = excluded.query_hint
+      `)
+      .run(slug, cleanName, queryHint, now);
+
+    return this.listProjects().find((p) => p.slug === slug)!;
+  }
+
+  deleteProject(slug: string): boolean {
+    const info = this.db.prepare('DELETE FROM projects WHERE slug = ?').run(slug);
+    return info.changes > 0;
+  }
+
+  updateThreadWorkspace(threadIdRaw: string, workspace: string): ThreadRecord | null {
+    const threadId = normalizeThreadId(threadIdRaw);
+    const existing = this.getThread(threadId);
+    if (!existing) return null;
+    const cleanWs = workspace.trim() || 'default';
+    this.db.prepare('UPDATE threads SET workspace = ? WHERE id = ?').run(cleanWs, threadId);
+    return this.getThread(threadId);
+  }
+
+  getHomeFeed(): HomeFeed {
+    // 1. Pick best hero thread: prefer most recent thread with lineage OR checkpoint, fallback to newest thread
+    const heroCandidate =
+      (this.db
+        .prepare(`
+          SELECT t.*
+          FROM threads t
+          WHERE t.has_checkpoint = 1
+             OR EXISTS (SELECT 1 FROM edges e WHERE e.from_thread_id = t.id OR e.to_thread_id = t.id)
+          ORDER BY
+            CASE WHEN EXISTS (SELECT 1 FROM edges e WHERE e.from_thread_id = t.id OR e.to_thread_id = t.id) THEN 1 ELSE 0 END DESC,
+            t.updated_at DESC
+          LIMIT 1
+        `)
+        .get() as RawThreadRow | undefined) ??
+      (this.db.prepare('SELECT * FROM threads ORDER BY updated_at DESC LIMIT 1').get() as
+        | RawThreadRow
+        | undefined);
+
+    let hero: HomeFeed['hero'] = null;
+    if (heroCandidate) {
+      const thread = mapThreadRow(heroCandidate);
+      const cpRow = this.db
+        .prepare('SELECT * FROM checkpoints WHERE thread_id = ? ORDER BY updated_at DESC LIMIT 1')
+        .get(thread.id) as RawCheckpointRow | undefined;
+      const checkpoint = cpRow ? mapCheckpointRow(cpRow) : null;
+      const snippets = this.getThreadSnippetsBatch([thread.id]);
+      const lineageChain = this.getLineageChain(thread.id);
+      hero = {
+        thread,
+        braidUri: toBraidUri(thread.id),
+        checkpoint,
+        snippet: checkpoint?.nextStep || checkpoint?.goal || snippets.get(thread.id) || '',
+        lineageChain,
+      };
+    }
+
+    // 2. Unified recent activity feed (rooms + recent threads)
+    const recentRooms = this.listRooms({ limit: 6 });
+    const roomConsensusIds = new Set(
+      recentRooms.map((r) => r.consensusThreadId).filter((id): id is string => Boolean(id)),
+    );
+
+    const recentThreads = this.listThreads({ limit: 14 }).filter(
+      (t) => !roomConsensusIds.has(t.id),
+    );
+    const threadSnippets = this.getThreadSnippetsBatch(recentThreads.map((t) => t.id));
+
+    const activity: HomeActivityItem[] = [
+      ...recentRooms.map((r) => ({
+        kind: 'room' as const,
+        id: r.id,
+        slug: r.slug,
+        title: r.title,
+        subtitle:
+          r.status === 'converged'
+            ? 'Consensus brief'
+            : r.status === 'debating'
+              ? 'Live debate'
+              : `Shared room · ${r.postCount} posts`,
+        harnesses: r.participants.length > 0 ? r.participants : ['claude-code', 'codex'],
+        workspace: r.workspace,
+        hasCheckpoint: Boolean(r.consensusThreadId),
+        status: r.status,
+        updatedAt: r.updatedAt,
+      })),
+      ...recentThreads.map((t) => ({
+        kind: 'thread' as const,
+        id: t.id,
+        title: t.title,
+        subtitle: t.hasCheckpoint
+          ? 'Checkpoint'
+          : threadSnippets.get(t.id)?.slice(0, 72) || `${t.turnCount} turns`,
+        harnesses: [t.harness],
+        workspace: t.workspace,
+        hasCheckpoint: t.hasCheckpoint,
+        updatedAt: t.updatedAt,
+      })),
+    ]
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      .slice(0, 12);
+
+    return {
+      hero,
+      recentActivity: activity,
+      projects: this.listProjects(),
+    };
   }
 
   getStats(): BraidStats {
