@@ -363,24 +363,15 @@ export function RoomsView({
 
   return (
     <div className="rooms-shell">
-      {/* Compact Room Switcher Strip */}
-      <div className="rooms-strip">
-        <div className="rooms-strip-pills">
-          {rooms.map((r) => (
-            <button
-              key={r.id}
-              type="button"
-              className={`room-pill ${selectedSlug === r.slug ? 'active' : ''}`}
-              onClick={() => setSelectedSlug(r.slug)}
-            >
-              {r.status === 'debating' && <span className="live-dot-sm" />}
-              {r.status === 'converged' && <CheckCircle2 size={13} className="room-pill-done" />}
-              <span>{r.title}</span>
-              <span className="room-pill-count">{r.postCount}</span>
-            </button>
-          ))}
+      {/* Header matching Threads / Checkpoints */}
+      <div className="rooms-view-header">
+        <div className="search-title-row">
+          <h1 className="page-h1">Shared rooms</h1>
+          <span className="match-count">
+            {rooms.length} {rooms.length === 1 ? 'room' : 'rooms'}
+          </span>
         </div>
-        <button type="button" className="btn-outline" onClick={() => setShowNewForm((v) => !v)}>
+        <button type="button" className="btn-violet btn-sm" onClick={() => setShowNewForm((v) => !v)}>
           <Plus size={14} />
           New room
         </button>
@@ -430,26 +421,101 @@ export function RoomsView({
         </form>
       )}
 
-      {/* Room Canvas */}
-      {!detail ? (
-        <div className="empty-center" style={{ padding: 64 }}>
-          <img
-            src={theme === 'dark' ? '/brand/braid-mark-badge-dark.svg' : '/brand/braid-mark-badge.svg'}
-            alt="Braid Rooms"
-            className="empty-brand-badge"
-          />
-          <strong style={{ fontSize: 17 }}>Start a Shared Room</strong>
-          <p style={{ maxWidth: 420 }}>
-            Put Claude, Codex, ChatGPT, and Gemini in the same room to propose independent ideas,
-            challenge each other’s assumptions, and converge on a saved checkpoint.
-          </p>
-          <button type="button" className="btn-violet" onClick={() => setShowNewForm(true)}>
-            <Plus size={15} />
-            Create first room
-          </button>
-        </div>
-      ) : (
-        <div className="room-canvas-wrap">
+      {/* Left-Right Split: Rooms List (Left) + Room Detail Workspace (Right) */}
+      <div className="rooms-split-grid">
+        <aside className="rooms-list-col" aria-label="Shared rooms list">
+          {rooms.length === 0 ? (
+            <div className="empty-center" style={{ padding: '44px 16px' }}>
+              <img src="/brand/braid-mark.svg" alt="Braid" className="empty-brand-mark" />
+              <strong>No rooms yet</strong>
+              <p>Create a room to have multiple AI apps propose and challenge ideas together.</p>
+            </div>
+          ) : (
+            rooms.map((r) => {
+              const isSelected = selectedSlug === r.slug;
+              const isRoomLive = Boolean(r.debate?.running || r.status === 'debating');
+              const isRoomDone = r.status === 'converged' || Boolean(r.consensusThreadId);
+              const statusLabel = isRoomLive ? 'Live' : isRoomDone ? 'Completed' : 'Open';
+              const shownParticipants = r.participants.filter((p) => p && p !== 'user').slice(0, 3);
+
+              return (
+                <button
+                  key={r.id}
+                  type="button"
+                  className={`room-list-card ${isSelected ? 'selected' : ''}`}
+                  onClick={() => setSelectedSlug(r.slug)}
+                >
+                  <div className="room-list-meta">
+                    <span
+                      className={`room-list-status ${
+                        isRoomLive ? 'is-live' : isRoomDone ? 'is-done' : 'is-open'
+                      }`}
+                    >
+                      {isRoomLive ? (
+                        <span className="live-dot-sm" />
+                      ) : isRoomDone ? (
+                        <CheckCircle2 size={12} />
+                      ) : (
+                        <span className="open-dot-sm" />
+                      )}
+                      {statusLabel}
+                    </span>
+                    <span className="dot-sep">·</span>
+                    <span>
+                      {r.postCount} {r.postCount === 1 ? 'post' : 'posts'}
+                    </span>
+                    <span className="room-list-time" title={formatFullTimestamp(r.updatedAt)}>
+                      {formatDateTime(r.updatedAt)}
+                    </span>
+                  </div>
+
+                  <div className="room-list-title">{r.title}</div>
+
+                  {r.topic && r.topic !== r.title && (
+                    <div className="room-list-topic">{r.topic}</div>
+                  )}
+
+                  {shownParticipants.length > 0 && (
+                    <div className="room-list-participants">
+                      {shownParticipants.map((p) => (
+                        <span key={p} className="room-list-participant-chip">
+                          <HarnessIcon harness={p} size={13} />
+                          <span>{getHarnessMeta(p).shortLabel}</span>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </button>
+              );
+            })
+          )}
+        </aside>
+
+        {/* Right Column: Active Room Canvas */}
+        <section className="rooms-detail-col">
+          {!detail ? (
+            <div className="empty-center" style={{ padding: 64 }}>
+              <img
+                src={theme === 'dark' ? '/brand/braid-mark-badge-dark.svg' : '/brand/braid-mark-badge.svg'}
+                alt="Braid Rooms"
+                className="empty-brand-badge"
+              />
+              <strong style={{ fontSize: 17 }}>
+                {rooms.length > 0 ? 'Select a room to inspect' : 'Start a Shared Room'}
+              </strong>
+              <p style={{ maxWidth: 420 }}>
+                Put Claude, Codex, ChatGPT, and Gemini in the same room to propose independent ideas,
+                challenge each other’s assumptions, and converge on a saved checkpoint.
+              </p>
+              {rooms.length === 0 && (
+                <button type="button" className="btn-violet" onClick={() => setShowNewForm(true)}>
+                  <Plus size={15} />
+                  Create first room
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="room-canvas-wrap">
           <div className="room-canvas-scroll" ref={scrollRef}>
             <div className="room-canvas-inner">
               {/* Breadcrumb */}
@@ -928,6 +994,8 @@ export function RoomsView({
           </form>
         </div>
       )}
+        </section>
+      </div>
     </div>
   );
 }
