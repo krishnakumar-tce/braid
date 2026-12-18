@@ -624,4 +624,57 @@ Seat-based pricing penalizes casual multi-harness solo developers.`,
       expect(res.threads.map((t) => t.title).sort()).toEqual(['Shard One Chat', 'Shard Zero Chat']);
     }
   });
+
+  it('reads Antigravity native sidebar titles from conversation_summaries.db and skips subagent runs', async () => {
+    const tmp = makeTempDir();
+    const summaryDbPath = path.join(tmp, 'conversation_summaries.db');
+    const db = new Database(summaryDbPath);
+    db.exec(`
+      CREATE TABLE conversation_summaries (
+        conversation_id TEXT PRIMARY KEY,
+        title TEXT NOT NULL DEFAULT '',
+        parent_conversation_id TEXT NOT NULL DEFAULT '',
+        nesting_depth INTEGER NOT NULL DEFAULT 0
+      );
+    `);
+    db.prepare(
+      'INSERT INTO conversation_summaries(conversation_id, title, parent_conversation_id, nesting_depth) VALUES (?, ?, ?, ?)',
+    ).run('conv-main-1', 'AI Harness Integration Hub', '', 0);
+    db.prepare(
+      'INSERT INTO conversation_summaries(conversation_id, title, parent_conversation_id, nesting_depth) VALUES (?, ?, ?, ?)',
+    ).run('conv-sub-1', '', 'conv-main-1', 1);
+    db.close();
+
+    const makeTranscript = (convId: string, prompt: string) => {
+      const logDir = path.join(tmp, 'brain', convId, '.system_generated', 'logs');
+      fs.mkdirSync(logDir, { recursive: true });
+      const fp = path.join(logDir, 'transcript_full.jsonl');
+      fs.writeFileSync(
+        fp,
+        [
+          JSON.stringify({ type: 'USER_INPUT', content: `<USER_REQUEST>${prompt}</USER_REQUEST>`, created_at: '2026-12-18T10:00:00Z' }),
+          JSON.stringify({ type: 'PLANNER_RESPONSE', content: 'Sure!', created_at: '2026-12-18T10:00:02Z' }),
+        ].join('\n'),
+      );
+      return fp;
+    };
+
+    const mainFile = makeTranscript('conv-main-1', 'a long rambling first prompt...');
+    const subFile = makeTranscript('conv-sub-1', 'internal subagent task');
+
+    const adapter = new AntigravityAdapter([path.join(tmp, 'brain')], summaryDbPath);
+
+    const mainRes = await adapter.ingestFile(mainFile, null);
+    expect(mainRes?.kind).toBe('threads');
+    if (mainRes?.kind === 'threads') {
+      expect(mainRes.threads[0].title).toBe('AI Harness Integration Hub');
+      expect(mainRes.threads[0].metadata).toMatchObject({
+        native_title: 'AI Harness Integration Hub',
+        title_source: 'native',
+      });
+    }
+
+    const subRes = await adapter.ingestFile(subFile, null);
+    expect(subRes).toBeNull();
+  });
 });

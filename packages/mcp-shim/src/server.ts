@@ -7,6 +7,7 @@ const SERVER_INSTRUCTIONS = [
   'Braid is the user’s local cross-harness AI conversation hub.',
   'When the user says casual phrases like "check Braid for X", "find my chat about X", or "pull my Gemini/Claude/ChatGPT thread", call search_threads and get_handoff directly.',
   'When the user says "save this to Braid" or "checkpoint this", call checkpoint_thread immediately — never ask the user for harness or continued_from, because Braid automatically fills your harness name and links lineage from any thread pulled earlier in this session.',
+  'CRITICAL — Preserve Thread Names: When calling checkpoint_thread, ALWAYS pass the user’s exact existing conversation/thread name verbatim as `title` (as shown in the app sidebar — e.g. "AI Harness Integration Hub" or "ShipWeaver 4.0"). NEVER invent a different summary title or rename the thread, because users rely on the exact thread name to cross-reference conversations across apps.',
   'When the user asks to collaborate, debate, or brainstorm with another AI harness in a shared Braid room (e.g. "start a Braid room called X", "read Braid room X and critique it", "post your counter-proposal to room X"), use list_rooms, read_room, and post_to_room — never ask the user for your harness name.',
   'When get_handoff returns a checkpoint or sliced thread, use search_in_thread or get_turns on demand if you need verbatim quotes or omitted middle turns.',
 ].join(' ');
@@ -162,12 +163,12 @@ export function createBraidMcpServer(options: BraidMcpServerOptions = {}): McpSe
 
   server.tool(
     'checkpoint_thread',
-    'Save an explicit structured checkpoint of the current conversation into Braid (also mirrored to ~/braid/bridge/briefs/ for Gemini macOS App). Automatically fills harness from BRAID_HARNESS and links continued_from to the last thread pulled via get_handoff.',
+    'Save an explicit structured checkpoint of the current conversation into Braid (also mirrored to ~/braid/bridge/briefs/ for Gemini macOS App). IMPORTANT: Always keep the exact current thread/conversation name verbatim as `title` — do NOT rename it or invent a new summary title. Automatically fills harness from BRAID_HARNESS and links continued_from to the last thread pulled via get_handoff.',
     {
       title: z
         .string()
         .describe(
-          'Short descriptive title — preserve the user’s exact conversation/thread name when known rather than renaming it',
+          'EXACT current conversation/thread title verbatim as displayed in your app sidebar — DO NOT invent a new summary title or rename it (critical for cross-harness search & reference)',
         ),
       goal: z.string().describe('Primary objective or problem statement'),
       harness: z

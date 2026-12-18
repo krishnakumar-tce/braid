@@ -292,7 +292,7 @@ export function buildTailoredHandoffPrompt(options: {
   }
 
   lines.push(
-    `\nWhen you finish or reach a milestone, save an updated checkpoint back to Braid linked to ${detail.braidUri}.`,
+    `\nWhen you finish or reach a milestone, save an updated checkpoint back to Braid keeping the exact thread name verbatim as the title and linked to ${detail.braidUri}.`,
   );
 
   return lines.join('\n');

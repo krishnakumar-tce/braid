@@ -487,4 +487,64 @@ describe('@braid/core BraidStore', () => {
       store.close();
     }
   });
+
+  it('preserves authoritative native harness thread titles across checkpoints and heals previously renamed threads', async () => {
+    const tmp = makeTempDir();
+    const dbPath = path.join(tmp, 'braid.db');
+    const store = new BraidStore({ dbPath, embedder: new HashEmbedder() });
+
+    try {
+      // 1. Thread ingested with an authentic native sidebar title
+      const nativeThread = await store.upsertThreadWithTurns({
+        harness: 'antigravity',
+        externalId: 'ag-native-1',
+        sourceKind: 'watcher',
+        title: 'AI Harness Integration Hub',
+        metadata: { native_title: 'AI Harness Integration Hub', title_source: 'native' },
+        turns: [{ turnIndex: 0, role: 'user', content: 'Build an AI hub' }],
+      });
+      expect(nativeThread.title).toBe('AI Harness Integration Hub');
+
+      // 2. Checkpoint arrives with a different LLM-invented title -> thread keeps native sidebar title!
+      const cp = await store.createCheckpoint({
+        harness: 'antigravity',
+        externalId: 'ag-native-1',
+        title: 'Braid v1 Design, Build & Multi-Harness Setup',
+        goal: 'Build Braid',
+        decisions: ['Use SQLite WAL'],
+      });
+      expect(cp.thread.title).toBe('AI Harness Integration Hub');
+      expect(cp.checkpoint.title).toBe('Braid v1 Design, Build & Multi-Harness Setup');
+
+      // 3. Previously checkpoint-renamed thread heals back to native sidebar title on adapter re-ingest
+      await store.createCheckpoint({
+        harness: 'antigravity',
+        externalId: 'ag-legacy-1',
+        title: 'Invented Checkpoint Summary Title',
+        goal: 'Legacy goal',
+      });
+      const healed = await store.upsertThreadWithTurns({
+        harness: 'antigravity',
+        externalId: 'ag-legacy-1',
+        sourceKind: 'watcher',
+        title: 'Real Native Sidebar Name',
+        metadata: { native_title: 'Real Native Sidebar Name', title_source: 'native' },
+        turns: [{ turnIndex: 0, role: 'user', content: 'Hello' }],
+      });
+      expect(healed.title).toBe('Real Native Sidebar Name');
+    } finally {
+      store.close();
+    }
+
+    // 4. Reopening the DB does not clobber native sidebar titles back to checkpoint titles
+    const reopened = new BraidStore({ dbPath, embedder: new HashEmbedder() });
+    try {
+      const threads = reopened.listThreads({ harness: 'antigravity' });
+      const titles = new Map(threads.map((t) => [t.externalId, t.title]));
+      expect(titles.get('ag-native-1')).toBe('AI Harness Integration Hub');
+      expect(titles.get('ag-legacy-1')).toBe('Real Native Sidebar Name');
+    } finally {
+      reopened.close();
+    }
+  });
 });

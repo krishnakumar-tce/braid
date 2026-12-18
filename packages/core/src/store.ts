@@ -387,22 +387,39 @@ export class BraidStore {
 
   /**
    * Self-heals any checkpointed thread whose title was previously overwritten by
-   * passive re-ingestion, and ensures its mirrored brief path stays consistent.
+   * passive re-ingestion (unless the thread carries an authoritative native sidebar
+   * title from the harness), and ensures its mirrored brief path stays consistent.
    */
   private repairCheckpointedThreadTitles(): void {
     const rows = this.db
       .prepare(`
-        SELECT t.id, t.title AS thread_title, c.id AS cp_id, c.title AS cp_title
+        SELECT t.id, t.title AS thread_title, t.metadata_json, c.id AS cp_id, c.title AS cp_title
         FROM threads t
         JOIN checkpoints c ON c.id = (
           SELECT id FROM checkpoints WHERE thread_id = t.id ORDER BY updated_at DESC LIMIT 1
         )
         WHERE t.has_checkpoint = 1
       `)
-      .all() as Array<{ id: string; thread_title: string; cp_id: string; cp_title: string }>;
+      .all() as Array<{
+      id: string;
+      thread_title: string;
+      metadata_json: string;
+      cp_id: string;
+      cp_title: string;
+    }>;
 
     for (const row of rows) {
-      if (row.thread_title !== row.cp_title) {
+      const meta = safeJsonParse<Record<string, unknown>>(row.metadata_json, {});
+      const nativeTitle =
+        meta.title_source === 'native' && typeof meta.native_title === 'string'
+          ? meta.native_title.trim()
+          : '';
+
+      if (nativeTitle) {
+        if (row.thread_title !== nativeTitle) {
+          this.db.prepare('UPDATE threads SET title = ? WHERE id = ?').run(nativeTitle, row.id);
+        }
+      } else if (row.thread_title !== row.cp_title) {
         this.db.prepare('UPDATE threads SET title = ? WHERE id = ?').run(row.cp_title, row.id);
       }
       if (this.bridgeDir) {
@@ -559,9 +576,26 @@ export class BraidStore {
 
     const savedTurns: Array<{ id: number; turn: TurnInput }> = [];
 
-    let resolvedTitle = input.title || 'Untitled conversation';
+    const incomingNativeTitle =
+      metadata.title_source === 'native' && typeof metadata.native_title === 'string'
+        ? metadata.native_title.trim()
+        : '';
+    const existingMeta = existing
+      ? safeJsonParse<Record<string, unknown>>(existing.metadata_json, {})
+      : {};
+    const existingNativeTitle =
+      existingMeta.title_source === 'native' && typeof existingMeta.native_title === 'string'
+        ? existingMeta.native_title.trim()
+        : '';
+
+    let resolvedTitle = incomingNativeTitle || input.title || 'Untitled conversation';
     if (existing) {
-      if (existing.has_checkpoint === 1) {
+      if (incomingNativeTitle) {
+        // Authoritative native sidebar title from the harness always wins
+        resolvedTitle = incomingNativeTitle;
+      } else if (existingNativeTitle) {
+        resolvedTitle = existingNativeTitle;
+      } else if (existing.has_checkpoint === 1) {
         const latestCp = this.db
           .prepare('SELECT title FROM checkpoints WHERE thread_id = ? ORDER BY updated_at DESC LIMIT 1')
           .get(existing.id) as { title: string } | undefined;
@@ -774,6 +808,16 @@ export class BraidStore {
         }
       : (input.metadata ?? {});
 
+    const existingMeta = existingThread
+      ? safeJsonParse<Record<string, unknown>>(existingThread.metadata_json, {})
+      : {};
+    const existingNativeTitle =
+      existingMeta.title_source === 'native' && typeof existingMeta.native_title === 'string'
+        ? existingMeta.native_title.trim()
+        : '';
+    // Preserve authentic native sidebar title on existing threads rather than overwriting it on checkpoint
+    const resolvedThreadTitle = existingNativeTitle || input.title;
+
     const tx = this.db.transaction(() => {
       if (existingThread) {
         this.db
@@ -791,7 +835,7 @@ export class BraidStore {
             WHERE id = ?
           `)
           .run(
-            input.title,
+            resolvedThreadTitle,
             threadKind,
             workspace,
             input.projectPath ?? null,

@@ -23,9 +23,10 @@ const AUTO_SYNCED_APPS = [
   { id: 'gemini-cli', label: 'Gemini CLI', note: 'Local chats' },
 ];
 
-const MCP_CHECKPOINT_PROMPT = 'Save this conversation as a checkpoint to Braid.';
+const MCP_CHECKPOINT_PROMPT =
+  'Save this conversation as a checkpoint to Braid, keeping the exact current thread name verbatim as the title.';
 const GEMINI_CHECKPOINT_PROMPT =
-  'Write a structured Markdown checkpoint of this conversation (with goal, decisions, open questions, and next step) to checkpoints/ in my connected Braid bridge folder.';
+  'Write a structured Markdown checkpoint of this conversation (keeping the exact current thread name verbatim as the title, plus goal, decisions, open questions, and next step) to checkpoints/ in my connected Braid bridge folder.';
 
 interface HomeViewProps {
   homeFeed: HomeFeedDto | null;

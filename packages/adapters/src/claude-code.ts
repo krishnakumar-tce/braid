@@ -178,13 +178,15 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
     // Prefer the canonical JSONL filename UUID so forked sessions never collide on external_id
     const externalId = fileSessionId || latestSessionId || path.basename(filePath, '.jsonl');
     const siblingCustomTitle = readSiblingCustomTitle(filePath);
+    const nativeTitle =
+      siblingCustomTitle || customTitle || agentNameTitle || summaryTitle || '';
     const resolvedTitle =
-      siblingCustomTitle ||
-      customTitle ||
-      agentNameTitle ||
-      summaryTitle ||
+      nativeTitle ||
       scheduledTaskTitle ||
       deriveTitle(firstUserText, `Claude Code ${externalId.slice(0, 8)}`);
+    const metadata: Record<string, unknown> = nativeTitle
+      ? { native_title: nativeTitle, title_source: 'native' }
+      : {};
     const now = new Date().toISOString();
 
     return {
@@ -199,6 +201,7 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
           title: resolvedTitle,
           projectPath: projectPath ?? null,
           model: lastModel ?? null,
+          metadata,
           createdAt: firstTimestamp ?? now,
           updatedAt: lastTimestamp ?? new Date(stat.mtimeMs).toISOString(),
           turns,
