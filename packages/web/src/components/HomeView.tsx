@@ -1,9 +1,31 @@
-import React, { useState } from 'react';
-import { ArrowUpRight, ChevronRight, Folder, Plus, Search, SlidersHorizontal } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import {
+  ArrowUpRight,
+  Bookmark,
+  Check,
+  ChevronRight,
+  Copy,
+  Folder,
+  Plus,
+  Search,
+  SlidersHorizontal,
+} from 'lucide-react';
 import type { HomeFeedDto, StatsDto } from '../types';
 import { formatFullTimestamp, formatRelativeTime, renderInlineMarkdown } from '../utils';
 import { BraidedFlow } from './BraidedFlow';
 import { getHarnessMeta, HarnessIcon } from './HarnessIcon';
+
+const AUTO_SYNCED_APPS = [
+  { id: 'antigravity', label: 'Antigravity', note: 'Live watcher' },
+  { id: 'claude-code', label: 'Claude Code', note: 'Code tab & CLI' },
+  { id: 'cursor', label: 'Cursor', note: 'Workspace SQLite' },
+  { id: 'codex', label: 'Codex', note: 'CLI & Mac Codex' },
+  { id: 'gemini-cli', label: 'Gemini CLI', note: 'Local chats' },
+];
+
+const MCP_CHECKPOINT_PROMPT = 'Save this conversation as a checkpoint to Braid.';
+const GEMINI_CHECKPOINT_PROMPT =
+  'Write a structured Markdown checkpoint of this conversation (with goal, decisions, open questions, and next step) to checkpoints/ in my connected Braid bridge folder.';
 
 interface HomeViewProps {
   homeFeed: HomeFeedDto | null;
@@ -14,6 +36,9 @@ interface HomeViewProps {
   onOpenNewRoom: () => void;
   onOpenAllThreads: () => void;
   onOpenProject: (slug: string) => void;
+  onFilterHarness: (harnessId: string) => void;
+  onOpenConnections: () => void;
+  onCopyText: (label: string, text: string) => void;
   onContinueThread: (threadId: string) => void;
 }
 
@@ -26,16 +51,34 @@ export function HomeView({
   onOpenNewRoom,
   onOpenAllThreads,
   onOpenProject,
+  onFilterHarness,
+  onOpenConnections,
+  onCopyText,
   onContinueThread,
 }: HomeViewProps) {
   const [draftQuery, setDraftQuery] = useState('');
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   const totalThreads = stats?.stats.totalThreads ?? 0;
   const appCount = stats?.stats.byHarness.length ?? 7;
 
+  const countsByHarness = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const row of stats?.stats.byHarness ?? []) {
+      map.set(row.harness, row.threads);
+    }
+    return map;
+  }, [stats]);
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     onSearchSubmit(draftQuery);
+  };
+
+  const handleQuickCopy = (key: string, label: string, text: string) => {
+    onCopyText(label, text);
+    setCopiedKey(key);
+    setTimeout(() => setCopiedKey((prev) => (prev === key ? null : prev)), 1500);
   };
 
   const hero = homeFeed?.hero ?? null;
@@ -153,6 +196,132 @@ export function HomeView({
           </div>
         </section>
       )}
+
+      {/* Quick Reference: Auto-Synced vs Manual Checkpoint */}
+      <div className="section-subhead-row">
+        <h2 className="section-h2">App sync quick reference</h2>
+        <button type="button" className="link-btn" onClick={onOpenConnections}>
+          Manage connections
+          <ArrowUpRight size={14} />
+        </button>
+      </div>
+
+      <section className="sync-guide-grid" aria-label="App sync reference">
+        <div className="sync-card sync-card-auto">
+          <div className="sync-card-head">
+            <span className="sync-badge sync-badge-auto">
+              <span className="status-indicator connected" />
+              Auto-synced
+            </span>
+            <span className="sync-card-hint">No action needed</span>
+          </div>
+
+          <div className="sync-app-chips">
+            {AUTO_SYNCED_APPS.map((app) => {
+              const count = countsByHarness.get(app.id) ?? 0;
+              return (
+                <button
+                  key={app.id}
+                  type="button"
+                  className="sync-app-chip"
+                  onClick={() => onFilterHarness(app.id)}
+                  title={`${app.label} (${app.note}) — ${count.toLocaleString()} indexed`}
+                >
+                  <HarnessIcon harness={app.id} size={17} />
+                  <span>{app.label}</span>
+                  {count > 0 && <span className="sync-chip-count">{count}</span>}
+                </button>
+              );
+            })}
+          </div>
+
+          <p className="sync-card-foot">
+            Indexed automatically in real time from local session &amp; workspace files.
+          </p>
+        </div>
+
+        <div className="sync-card sync-card-manual">
+          <div className="sync-card-head">
+            <span className="sync-badge sync-badge-manual">
+              <Bookmark size={12} />
+              Manual checkpoint
+            </span>
+            <span className="sync-card-hint">Cloud chat apps</span>
+          </div>
+
+          <div className="sync-manual-rows">
+            <div className="sync-manual-row">
+              <div className="sync-manual-apps">
+                <button
+                  type="button"
+                  className="sync-mini-app"
+                  onClick={() => onFilterHarness('chatgpt')}
+                  title="Filter ChatGPT threads"
+                >
+                  <HarnessIcon harness="chatgpt" size={16} />
+                  <span>ChatGPT</span>
+                </button>
+                <button
+                  type="button"
+                  className="sync-mini-app"
+                  onClick={() => onFilterHarness('claude-chat')}
+                  title="Filter Claude Chat threads"
+                >
+                  <HarnessIcon harness="claude-chat" size={16} />
+                  <span>Claude Chat</span>
+                </button>
+              </div>
+              <div className="sync-manual-action">
+                <span className="sync-action-text">
+                  Say <strong>“Save this to Braid”</strong> or drop export ZIP in{' '}
+                  <code className="inline-code-pill">~/braid/imports</code>
+                </span>
+                <button
+                  type="button"
+                  className="btn-soft-xs"
+                  onClick={() =>
+                    handleQuickCopy('mcp-save', 'checkpoint prompt', MCP_CHECKPOINT_PROMPT)
+                  }
+                  title="Copy prompt for ChatGPT or Claude Chat"
+                >
+                  {copiedKey === 'mcp-save' ? <Check size={12} /> : <Copy size={12} />}
+                  {copiedKey === 'mcp-save' ? 'Copied' : 'Copy'}
+                </button>
+              </div>
+            </div>
+
+            <div className="sync-manual-row">
+              <div className="sync-manual-apps">
+                <button
+                  type="button"
+                  className="sync-mini-app"
+                  onClick={() => onFilterHarness('gemini-mac')}
+                  title="Filter Gemini Mac threads"
+                >
+                  <HarnessIcon harness="gemini-mac" size={16} />
+                  <span>Gemini Mac</span>
+                </button>
+              </div>
+              <div className="sync-manual-action">
+                <span className="sync-action-text">
+                  Save to <code className="inline-code-pill">checkpoints/</code> via Connected Folder
+                </span>
+                <button
+                  type="button"
+                  className="btn-soft-xs"
+                  onClick={() =>
+                    handleQuickCopy('gemini-save', 'Gemini checkpoint prompt', GEMINI_CHECKPOINT_PROMPT)
+                  }
+                  title="Copy checkpoint prompt for Gemini Mac"
+                >
+                  {copiedKey === 'gemini-save' ? <Check size={12} /> : <Copy size={12} />}
+                  {copiedKey === 'gemini-save' ? 'Copied' : 'Copy'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
 
       {/* Recent activity */}
       <div className="section-subhead-row">

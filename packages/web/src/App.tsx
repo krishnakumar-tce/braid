@@ -709,6 +709,15 @@ export function App() {
                 setOnlyCheckpointed(false);
                 navigate({ view: 'threads', projectSlug: slug, query: '' });
               }}
+              onFilterHarness={(harnessId) => {
+                setQuery('');
+                setProjectSlug('');
+                setHarness(harnessId);
+                setOnlyCheckpointed(false);
+                navigate({ view: 'threads', projectSlug: '', query: '' });
+              }}
+              onOpenConnections={() => navigate({ view: 'connections' })}
+              onCopyText={(label, txt) => void copyText(label, txt)}
               onContinueThread={(tid) => void handleContinueThread(tid)}
             />
           )}
