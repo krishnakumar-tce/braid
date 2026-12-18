@@ -90,6 +90,7 @@ Each MCP-capable harness spawns a tiny, stateless `braid-mcp` `stdio` shim that 
   * Claude Code CLI (`npm i -g @anthropic-ai/claude-code`, signed in via `claude auth login`)
   * Codex CLI (bundled automatically with `ChatGPT.app` on macOS, or `npm i -g @openai/codex`)
   * Gemini CLI (`npm i -g @google/gemini-cli`)
+  * Cursor CLI (`curl https://cursor.com/install -fsS | bash`, signed in via `cursor-agent login`)
 
 ---
 

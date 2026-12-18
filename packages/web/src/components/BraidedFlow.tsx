@@ -144,7 +144,7 @@ interface ConvergingBraidProps {
 }
 
 export function ConvergingBraid({ participants, onClickCheckpoint }: ConvergingBraidProps) {
-  const unique = Array.from(new Set(participants.filter((p) => p !== 'user'))).slice(0, 3);
+  const unique = Array.from(new Set(participants.filter((p) => p !== 'user'))).slice(0, 4);
   const shown = unique.length > 0 ? unique : ['claude-code', 'codex'];
 
   return (

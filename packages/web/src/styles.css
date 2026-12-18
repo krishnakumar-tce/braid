@@ -2802,16 +2802,24 @@ textarea {
   gap: 10px;
 }
 
-.debate-column + .debate-column {
+.debate-column:nth-child(even) {
   border-left: 1px solid var(--border);
   padding-left: 28px;
 }
 
+.debate-column:nth-child(n + 3) {
+  border-top: 1px solid var(--border);
+  padding-top: 20px;
+}
+
 @media (max-width: 780px) {
-  .debate-column + .debate-column {
+  .debate-column:nth-child(even) {
     border-left: none;
-    border-top: 1px solid var(--border);
     padding-left: 0;
+  }
+
+  .debate-column + .debate-column {
+    border-top: 1px solid var(--border);
     padding-top: 20px;
   }
 }

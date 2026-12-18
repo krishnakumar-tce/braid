@@ -5,7 +5,7 @@ import path from 'node:path';
 import type { BraidStore, RoomPostKind, RoomPostRecord, RoomRecord } from '@braid/core';
 
 export interface CliRunnerInfo {
-  id: 'claude-code' | 'codex' | 'gemini-cli';
+  id: 'claude-code' | 'codex' | 'gemini-cli' | 'cursor';
   label: string;
   available: boolean;
   binaryPath: string | null;
@@ -82,6 +82,15 @@ export function detectCliRunners(): CliRunnerInfo[] {
       path.join(home, '.local', 'bin', 'gemini'),
     ]);
 
+  const cursorBin =
+    findInPath('cursor-agent') ??
+    findExecutable([
+      path.join(home, '.local', 'bin', 'cursor-agent'),
+      '/opt/homebrew/bin/cursor-agent',
+      '/usr/local/bin/cursor-agent',
+      path.join(home, '.npm-global', 'bin', 'cursor-agent'),
+    ]);
+
   return [
     {
       id: 'claude-code',
@@ -103,6 +112,13 @@ export function detectCliRunners(): CliRunnerInfo[] {
       available: Boolean(geminiBin),
       binaryPath: geminiBin,
       installHint: 'npm i -g @google/gemini-cli',
+    },
+    {
+      id: 'cursor',
+      label: 'Cursor (CLI)',
+      available: Boolean(cursorBin),
+      binaryPath: cursorBin,
+      installHint: 'curl https://cursor.com/install -fsS | bash',
     },
   ];
 }
@@ -263,17 +279,64 @@ export const defaultDebateExecutor: DebateExecutor = async ({
     }
 
     if (runner.id === 'gemini-cli') {
-      const res = await spawnWithStdin(runner.binaryPath, ['-p', ''], prompt, {
-        cwd: workDir,
-        env: cleanEnv,
-        signal,
-      });
+      const res = await spawnWithStdin(
+        runner.binaryPath,
+        ['-p', '', '--output-format', 'text', '--approval-mode', 'plan', '--skip-trust'],
+        prompt,
+        {
+          cwd: workDir,
+          env: cleanEnv,
+          signal,
+        },
+      );
       const out = res.stdout.trim();
+      const errOut = res.stderr.trim();
       if (res.code !== 0) {
-        throw new Error(res.stderr.trim() || out || `gemini exited with code ${res.code}`);
+        const msg = errOut || out || `gemini exited with code ${res.code}`;
+        if (/auth|login|credential|api.?key|oauth/i.test(msg)) {
+          throw new Error(`${msg} (Run "gemini" in Terminal once to sign in.)`);
+        }
+        throw new Error(msg);
       }
       if (!out) {
-        throw new Error(res.stderr.trim() || 'gemini returned empty output.');
+        throw new Error(errOut || 'gemini returned empty output.');
+      }
+      return out;
+    }
+
+    if (runner.id === 'cursor') {
+      const res = await spawnWithStdin(
+        runner.binaryPath,
+        [
+          '-p',
+          '--mode',
+          'ask',
+          '--output-format',
+          'text',
+          '--sandbox',
+          'enabled',
+          '--workspace',
+          workDir,
+          prompt,
+        ],
+        '',
+        {
+          cwd: workDir,
+          env: cleanEnv,
+          signal,
+        },
+      );
+      const out = res.stdout.trim();
+      const errOut = res.stderr.trim();
+      if (res.code !== 0) {
+        const msg = errOut || out || `cursor-agent exited with code ${res.code}`;
+        if (/auth|login|token|api.?key|unauthorized/i.test(msg)) {
+          throw new Error(`${msg} (Run "cursor-agent login" in Terminal to sign in.)`);
+        }
+        throw new Error(msg);
+      }
+      if (!out) {
+        throw new Error(errOut || 'cursor-agent returned empty output.');
       }
       return out;
     }
@@ -437,7 +500,7 @@ export class DebateManager {
       throw new Error('Select at least one available CLI participant.');
     }
 
-    const totalRounds = Math.min(Math.max(Math.floor(params.rounds ?? 2), 1), 5);
+    const totalRounds = Math.min(Math.max(Math.floor(params.rounds ?? 2), 1), 10);
     const shouldSynthesize = params.synthesize ?? true;
     const controller = new AbortController();
     this.controllers.set(room.id, controller);

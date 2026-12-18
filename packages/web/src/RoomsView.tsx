@@ -330,14 +330,14 @@ export function RoomsView({
           : 'pending';
     const step3 = isConverged ? 'active' : phase === 'synthesizing' ? 'active' : 'pending';
 
-    // Side-by-side comparison columns (top 2 AI participants)
+    // Side-by-side comparison columns (up to 4 AI participants)
     const aiParticipants = Array.from(
       new Set(
         (detail?.room.participants ?? [])
           .concat(nonUserPosts.map((p) => p.authorHarness))
           .filter((h) => h && h !== 'user'),
       ),
-    ).slice(0, 2);
+    ).slice(0, 4);
 
     const columns = aiParticipants.map((harness) => {
       const ownProposal =
@@ -455,10 +455,11 @@ export function RoomsView({
               onChange={(e) => setRounds(Number(e.target.value))}
               aria-label="Number of debate rounds"
             >
-              <option value={1}>1 round</option>
-              <option value={2}>2 rounds</option>
-              <option value={3}>3 rounds</option>
-              <option value={4}>4 rounds</option>
+              {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => (
+                <option key={n} value={n}>
+                  {n} {n === 1 ? 'round' : 'rounds'}
+                </option>
+              ))}
             </select>
 
             <label className="auto-synth-check">
@@ -831,10 +832,11 @@ export function RoomsView({
                     value={rounds}
                     onChange={(e) => setRounds(Number(e.target.value))}
                   >
-                    <option value={1}>1 round</option>
-                    <option value={2}>2 rounds</option>
-                    <option value={3}>3 rounds</option>
-                    <option value={4}>4 rounds</option>
+                    {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => (
+                      <option key={n} value={n}>
+                        {n} {n === 1 ? 'round' : 'rounds'}
+                      </option>
+                    ))}
                   </select>
                   <label className="auto-synth-check">
                     <input
