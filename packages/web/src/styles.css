@@ -2563,14 +2563,22 @@ textarea {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  max-width: 720px;
+  max-width: 760px;
+}
+
+.new-room-debate-config {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  max-width: 760px;
 }
 
 .new-room-footer {
   display: flex;
   align-items: center;
   gap: 10px;
-  max-width: 720px;
+  max-width: 760px;
 }
 
 .room-canvas-wrap {

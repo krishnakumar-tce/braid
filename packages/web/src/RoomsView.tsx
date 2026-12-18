@@ -66,6 +66,7 @@ export function RoomsView({
   const [menuOpen, setMenuOpen] = useState(false);
   const [topicExpanded, setTopicExpanded] = useState(false);
   const [expandedAgreed, setExpandedAgreed] = useState<number | null>(null);
+  const [showDebateControls, setShowDebateControls] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const prevPostCountRef = useRef<number>(0);
 
@@ -117,6 +118,7 @@ export function RoomsView({
       setViewMode('summary');
       setMenuOpen(false);
       setTopicExpanded(false);
+      setShowDebateControls(false);
       void fetchRoomDetail(selectedSlug);
     }
   }, [selectedSlug, fetchRoomDetail]);
@@ -149,7 +151,7 @@ export function RoomsView({
     }
   };
 
-  const handleCreateRoom = async (e: React.FormEvent) => {
+  const handleCreateRoom = async (e: React.FormEvent, autoStart = false) => {
     e.preventDefault();
     if (!newTitle.trim()) return;
     const res = await fetch('/api/rooms', {
@@ -159,6 +161,7 @@ export function RoomsView({
         title: newTitle.trim(),
         topic: newTopic.trim() || newTitle.trim(),
         workspace: newWorkspace || 'default',
+        participants: selectedParticipants,
       }),
     });
     if (res.ok) {
@@ -167,10 +170,34 @@ export function RoomsView({
       setNewTopic('');
       setNewWorkspace('');
       setShowNewForm(false);
-      await fetchRooms();
       setSelectedSlug(data.room.slug);
+
+      if (autoStart && selectedParticipants.length > 0) {
+        const debateRes = await fetch(
+          `/api/rooms/${encodeURIComponent(data.room.slug)}/debate`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              participants: selectedParticipants,
+              rounds,
+              synthesize,
+            }),
+          },
+        );
+        if (debateRes.ok) {
+          showToast(
+            `Created room & started ${rounds}-round debate (${selectedParticipants.join(' vs ')})`,
+          );
+        } else {
+          showToast(`Created room://${data.room.slug} (debate failed to start)`);
+        }
+      } else {
+        showToast(`Created room://${data.room.slug}`);
+      }
+
+      await Promise.all([fetchRooms(), fetchRoomDetail(data.room.slug)]);
       onRoomsChanged?.();
-      showToast(`Created room://${data.room.slug}`);
     }
   };
 
@@ -379,7 +406,7 @@ export function RoomsView({
 
       {/* Inline New Room Creator */}
       {showNewForm && (
-        <form className="new-room-banner" onSubmit={(e) => void handleCreateRoom(e)}>
+        <form className="new-room-banner" onSubmit={(e) => void handleCreateRoom(e, false)}>
           <div className="new-room-fields">
             <input
               className="modal-input"
@@ -396,6 +423,54 @@ export function RoomsView({
               onChange={(e) => setNewTopic(e.target.value)}
             />
           </div>
+
+          <div className="new-room-debate-config">
+            <span className="auto-debate-label">HARNESSES</span>
+            <div className="auto-debate-runners">
+              {runners.map((runner) => {
+                const active = selectedParticipants.includes(runner.id);
+                return (
+                  <button
+                    key={runner.id}
+                    type="button"
+                    className={`runner-chip ${active ? 'active' : ''}`}
+                    disabled={!runner.available}
+                    title={
+                      runner.available
+                        ? `Using ${runner.binaryPath}`
+                        : `Not installed — ${runner.installHint}`
+                    }
+                    onClick={() => toggleParticipant(runner.id)}
+                  >
+                    <HarnessIcon harness={runner.id} size={15} />
+                    <span>{runner.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <select
+              className="filter-select"
+              value={rounds}
+              onChange={(e) => setRounds(Number(e.target.value))}
+              aria-label="Number of debate rounds"
+            >
+              <option value={1}>1 round</option>
+              <option value={2}>2 rounds</option>
+              <option value={3}>3 rounds</option>
+              <option value={4}>4 rounds</option>
+            </select>
+
+            <label className="auto-synth-check">
+              <input
+                type="checkbox"
+                checked={synthesize}
+                onChange={(e) => setSynthesize(e.target.checked)}
+              />
+              <span>Auto-checkpoint</span>
+            </label>
+          </div>
+
           <div className="new-room-footer">
             <select
               className="filter-select"
@@ -413,8 +488,17 @@ export function RoomsView({
               <button type="button" className="btn-soft" onClick={() => setShowNewForm(false)}>
                 Cancel
               </button>
-              <button type="submit" className="btn-violet">
+              <button type="submit" className="btn-outline" disabled={!newTitle.trim()}>
                 Create room
+              </button>
+              <button
+                type="button"
+                className="btn-violet"
+                disabled={!newTitle.trim() || selectedParticipants.length === 0}
+                onClick={(e) => void handleCreateRoom(e, true)}
+              >
+                <Play size={13} />
+                Create &amp; start debate
               </button>
             </div>
           </div>
@@ -659,6 +743,21 @@ export function RoomsView({
                             <span>Open Consensus Checkpoint</span>
                           </button>
                         )}
+                        {debateAnalysis.isConverged && !isDebating && (
+                          <button
+                            type="button"
+                            className="popover-item"
+                            onClick={() => {
+                              setMenuOpen(false);
+                              setShowDebateControls((v) => !v);
+                            }}
+                          >
+                            <Play size={14} />
+                            <span>
+                              {showDebateControls ? 'Hide Auto-Debate controls' : 'Run another debate round'}
+                            </span>
+                          </button>
+                        )}
                         <div className="popover-divider" />
                         <button
                           type="button"
@@ -701,8 +800,8 @@ export function RoomsView({
                 </div>
               </div>
 
-              {/* Compact Auto-Debate Controls (when idle / open / want to run another round) */}
-              {!isDebating && (!debateAnalysis.isConverged || viewMode === 'posts') && (
+              {/* Compact Auto-Debate Controls (always visible on open rooms; toggleable on completed rooms) */}
+              {!isDebating && (!debateAnalysis.isConverged || viewMode === 'posts' || showDebateControls) && (
                 <div className="auto-debate-strip">
                   <span className="auto-debate-label">AUTO-DEBATE</span>
                   <div className="auto-debate-runners">
