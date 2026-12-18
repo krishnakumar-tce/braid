@@ -180,7 +180,7 @@ export interface HomeFeedDto {
 }
 
 export interface CliRunnerDto {
-  id: 'claude-code' | 'codex' | 'gemini-cli' | 'cursor';
+  id: 'claude-code' | 'codex' | 'antigravity' | 'cursor' | 'gemini-cli';
   label: string;
   available: boolean;
   binaryPath: string | null;

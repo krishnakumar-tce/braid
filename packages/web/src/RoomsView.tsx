@@ -83,9 +83,14 @@ export function RoomsView({
     if (res.ok) {
       const data = (await res.json()) as { runners: CliRunnerDto[] };
       setRunners(data.runners);
-      setSelectedParticipants((prev) =>
-        prev.length > 0 ? prev : data.runners.filter((r) => r.available).map((r) => r.id),
-      );
+      setSelectedParticipants((prev) => {
+        if (prev.length > 0) return prev;
+        const available = data.runners.filter((r) => r.available);
+        const hasAntigravity = available.some((r) => r.id === 'antigravity');
+        return available
+          .filter((r) => !(hasAntigravity && r.id === 'gemini-cli'))
+          .map((r) => r.id);
+      });
     }
   }, []);
 

@@ -5,7 +5,7 @@ import path from 'node:path';
 import type { BraidStore, RoomPostKind, RoomPostRecord, RoomRecord } from '@braid/core';
 
 export interface CliRunnerInfo {
-  id: 'claude-code' | 'codex' | 'gemini-cli' | 'cursor';
+  id: 'claude-code' | 'codex' | 'antigravity' | 'cursor' | 'gemini-cli';
   label: string;
   available: boolean;
   binaryPath: string | null;
@@ -73,6 +73,15 @@ export function detectCliRunners(): CliRunnerInfo[] {
       '/usr/local/bin/codex',
     ]);
 
+  const agyBin =
+    findInPath('agy') ??
+    findExecutable([
+      path.join(home, '.local', 'bin', 'agy'),
+      '/opt/homebrew/bin/agy',
+      '/usr/local/bin/agy',
+      path.join(home, '.npm-global', 'bin', 'agy'),
+    ]);
+
   const geminiBin =
     findInPath('gemini') ??
     findExecutable([
@@ -107,11 +116,11 @@ export function detectCliRunners(): CliRunnerInfo[] {
       installHint: 'Install ChatGPT macOS app or npm i -g @openai/codex',
     },
     {
-      id: 'gemini-cli',
-      label: 'Gemini (CLI)',
-      available: Boolean(geminiBin),
-      binaryPath: geminiBin,
-      installHint: 'npm i -g @google/gemini-cli',
+      id: 'antigravity',
+      label: 'Antigravity (CLI)',
+      available: Boolean(agyBin),
+      binaryPath: agyBin,
+      installHint: 'curl -fsSL https://antigravity.google/cli/install.sh | bash',
     },
     {
       id: 'cursor',
@@ -119,6 +128,13 @@ export function detectCliRunners(): CliRunnerInfo[] {
       available: Boolean(cursorBin),
       binaryPath: cursorBin,
       installHint: 'curl https://cursor.com/install -fsS | bash',
+    },
+    {
+      id: 'gemini-cli',
+      label: 'Gemini (CLI)',
+      available: Boolean(geminiBin),
+      binaryPath: geminiBin,
+      installHint: 'npm i -g @google/gemini-cli',
     },
   ];
 }
@@ -276,6 +292,32 @@ export const defaultDebateExecutor: DebateExecutor = async ({
         throw new Error(res.stderr.trim() || 'codex returned empty output.');
       }
       return output;
+    }
+
+    if (runner.id === 'antigravity') {
+      const res = await spawnWithStdin(
+        runner.binaryPath,
+        ['-p', prompt, '--output-format', 'text', '--mode', 'plan'],
+        '',
+        {
+          cwd: workDir,
+          env: cleanEnv,
+          signal,
+        },
+      );
+      const out = res.stdout.trim();
+      const errOut = res.stderr.trim();
+      if (res.code !== 0) {
+        const msg = errOut || out || `agy exited with code ${res.code}`;
+        if (/auth|login|sign.?in|credential|oauth|unauthorized/i.test(msg)) {
+          throw new Error(`${msg} (Run "agy" in Terminal once to sign in.)`);
+        }
+        throw new Error(msg);
+      }
+      if (!out) {
+        throw new Error(errOut || 'agy returned empty output.');
+      }
+      return out;
     }
 
     if (runner.id === 'gemini-cli') {

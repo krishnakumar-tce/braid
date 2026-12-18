@@ -89,8 +89,9 @@ Each MCP-capable harness spawns a tiny, stateless `braid-mcp` `stdio` shim that 
 * **Optional for Mode B Auto-Debate:** Any combination of locally authenticated CLIs:
   * Claude Code CLI (`npm i -g @anthropic-ai/claude-code`, signed in via `claude auth login`)
   * Codex CLI (bundled automatically with `ChatGPT.app` on macOS, or `npm i -g @openai/codex`)
-  * Gemini CLI (`npm i -g @google/gemini-cli`)
+  * Antigravity CLI (`curl -fsSL https://antigravity.google/cli/install.sh | bash`, signed in via `agy`)
   * Cursor CLI (`curl https://cursor.com/install -fsS | bash`, signed in via `cursor-agent login`)
+  * Gemini CLI (`npm i -g @google/gemini-cli`, via `GEMINI_API_KEY` or `GOOGLE_CLOUD_PROJECT`)
 
 ---
 
