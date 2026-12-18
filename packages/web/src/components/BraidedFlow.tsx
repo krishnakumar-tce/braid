@@ -146,37 +146,43 @@ interface ConvergingBraidProps {
 export function ConvergingBraid({ participants, onClickCheckpoint }: ConvergingBraidProps) {
   const unique = Array.from(new Set(participants.filter((p) => p !== 'user'))).slice(0, 4);
   const shown = unique.length > 0 ? unique : ['claude-code', 'codex'];
+  const tileSize = shown.length >= 4 ? 36 : 42;
+  const gap = shown.length >= 4 ? 8 : 10;
+  const totalHeight = shown.length * tileSize + (shown.length - 1) * gap;
+  const midY = totalHeight / 2;
+  const colors = ['#6d28d9', '#10b981', '#3b82f6', '#f59e0b'];
 
   return (
     <div className="converging-braid">
-      <div className="converging-sources">
+      <div className="converging-sources" style={{ gap }}>
         {shown.map((p) => (
-          <HarnessIcon key={p} harness={p} size={42} framed />
+          <HarnessIcon key={p} harness={p} size={tileSize} framed />
         ))}
       </div>
 
       <svg
         className="converging-svg"
-        width="148"
-        height={shown.length > 2 ? 120 : 92}
-        viewBox="0 0 148 92"
+        width="132"
+        height={totalHeight}
+        viewBox={`0 0 132 ${totalHeight}`}
         fill="none"
         aria-hidden="true"
       >
+        {shown.map((p, idx) => {
+          const y0 = idx * (tileSize + gap) + tileSize / 2;
+          const wave = idx % 2 === 0 ? 10 : -10;
+          return (
+            <path
+              key={p}
+              d={`M0 ${y0} C 42 ${y0}, 56 ${midY + wave}, 92 ${midY} C 108 ${midY}, 116 ${midY}, 126 ${midY}`}
+              stroke={colors[idx % colors.length]}
+              strokeWidth="1.9"
+              strokeOpacity="0.82"
+            />
+          );
+        })}
         <path
-          d="M0 24 C 46 24, 54 62, 92 54 C 114 49, 124 46, 142 46"
-          stroke="#6d28d9"
-          strokeWidth="2"
-          strokeOpacity="0.82"
-        />
-        <path
-          d="M0 68 C 46 68, 54 30, 92 38 C 114 43, 124 46, 142 46"
-          stroke="#10b981"
-          strokeWidth="2"
-          strokeOpacity="0.78"
-        />
-        <path
-          d="M136 41 L143 46 L136 51"
+          d={`M120 ${midY - 5} L127 ${midY} L120 ${midY + 5}`}
           stroke="#6d28d9"
           strokeWidth="2"
           strokeLinecap="round"

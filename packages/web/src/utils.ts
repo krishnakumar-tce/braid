@@ -169,6 +169,7 @@ export function extractHeadlineAndSummary(markdown: string): { headline: string;
   const bodyLines: string[] = [];
 
   for (const line of lines) {
+    if (line.startsWith('|') || /^[-|: ]+$/.test(line)) continue;
     const cleanHeading = line.replace(/^#{1,6}\s+/, '').replace(/\*\*/g, '').trim();
     if (!headline && cleanHeading.length > 0 && cleanHeading.length <= 120) {
       headline = cleanHeading;

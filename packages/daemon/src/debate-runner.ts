@@ -332,9 +332,23 @@ export const defaultDebateExecutor: DebateExecutor = async ({
         },
       );
       const out = res.stdout.trim();
-      const errOut = res.stderr.trim();
+      const errOut = res.stderr
+        .split(/\r?\n/)
+        .filter(
+          (l) =>
+            l.trim() &&
+            !/^Warning: (Basic terminal|256-color|You are running Gemini)/i.test(l.trim()) &&
+            !/^Ripgrep is not available/i.test(l.trim()),
+        )
+        .join(' ')
+        .trim();
       if (res.code !== 0) {
         const msg = errOut || out || `gemini exited with code ${res.code}`;
+        if (/no longer supported for Gemini Code Assist/i.test(msg)) {
+          throw new Error(
+            'Gemini CLI consumer login is deprecated — use Antigravity (CLI) instead, or set GEMINI_API_KEY / GOOGLE_CLOUD_PROJECT.',
+          );
+        }
         if (/auth|login|credential|api.?key|oauth/i.test(msg)) {
           throw new Error(`${msg} (Run "gemini" in Terminal once to sign in.)`);
         }
@@ -351,6 +365,7 @@ export const defaultDebateExecutor: DebateExecutor = async ({
         runner.binaryPath,
         [
           '-p',
+          '--trust',
           '--mode',
           'ask',
           '--output-format',
@@ -576,10 +591,14 @@ export class DebateManager {
       const initialDetail = this.store.getRoomDetail(roomId)!;
       const hasExistingAiPosts = initialDetail.posts.some((p) => p.authorHarness !== 'user');
       const healthyRunners = new Map<string, CliRunnerInfo>();
-      const participantErrors: string[] = [];
+      const participantErrors = new Map<string, string>();
+      const droppedRunners = new Set<string>();
 
       for (let round = 1; round <= totalRounds; round += 1) {
         if (controller.signal.aborted) return;
+
+        const activeRunners = selected.filter((r) => !droppedRunners.has(r.id));
+        if (activeRunners.length === 0) break;
 
         const isInitialProposalRound = round === 1 && !hasExistingAiPosts;
         const currentDetail = this.store.getRoomDetail(roomId)!;
@@ -589,13 +608,13 @@ export class DebateManager {
           ...this.states.get(roomId)!,
           currentRound: round,
           phase,
-          activeParticipants: selected.map((s) => s.id),
+          activeParticipants: activeRunners.map((s) => s.id),
         });
 
         const snapshotPosts = currentDetail.posts;
 
         const results = await Promise.allSettled(
-          selected.map(async (runner) => {
+          activeRunners.map(async (runner) => {
             const prompt = isInitialProposalRound
               ? buildProposalPrompt(currentDetail.room, snapshotPosts, runner.id)
               : buildCritiquePrompt(currentDetail.room, snapshotPosts, runner.id, round, totalRounds);
@@ -630,21 +649,25 @@ export class DebateManager {
         const roundErrors: string[] = [];
         results.forEach((r, idx) => {
           if (r.status === 'rejected') {
+            const runnerId = activeRunners[idx].id;
             const msg = r.reason instanceof Error ? r.reason.message : String(r.reason);
-            const entry = `${selected[idx].id}: ${msg}`;
-            roundErrors.push(entry);
-            if (!participantErrors.includes(entry)) participantErrors.push(entry);
+            const cleanMsg = msg.replace(/\s+/g, ' ').trim();
+            roundErrors.push(`${runnerId}: ${cleanMsg}`);
+            participantErrors.set(runnerId, `${runnerId}: ${cleanMsg}`);
+            if (/auth|login|deprecated|no longer supported|trust|not installed|credential/i.test(cleanMsg)) {
+              droppedRunners.add(runnerId);
+            }
           }
         });
 
         if (controller.signal.aborted) return;
-        if (roundErrors.length === selected.length) {
-          throw new Error(roundErrors.join(' | '));
+        if (roundErrors.length === activeRunners.length) {
+          throw new Error(Array.from(participantErrors.values()).join(' | '));
         }
         if (roundErrors.length > 0) {
           this.states.set(roomId, {
             ...this.states.get(roomId)!,
-            lastError: participantErrors.join(' | '),
+            lastError: Array.from(participantErrors.values()).join(' | '),
           });
         }
       }
@@ -698,7 +721,8 @@ export class DebateManager {
           phase: 'done',
           activeParticipants: [],
           finishedAt: new Date().toISOString(),
-          lastError: participantErrors.length > 0 ? participantErrors.join(' | ') : null,
+          lastError:
+          participantErrors.size > 0 ? Array.from(participantErrors.values()).join(' | ') : null,
         });
       }
     } catch (err) {

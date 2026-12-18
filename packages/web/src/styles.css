@@ -2774,12 +2774,33 @@ textarea {
 }
 
 .room-error-note {
-  padding: 9px 12px;
-  border-radius: 9px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 13px;
+  border-radius: 10px;
   background: var(--rose-soft);
   color: var(--rose);
-  font-size: 13px;
+  font-size: 12.5px;
+  line-height: 1.45;
   margin-bottom: 16px;
+}
+
+.room-error-dismiss {
+  border: none;
+  background: transparent;
+  color: inherit;
+  opacity: 0.7;
+  cursor: pointer;
+  padding: 2px;
+  border-radius: 6px;
+  flex-shrink: 0;
+}
+
+.room-error-dismiss:hover {
+  opacity: 1;
+  background: rgba(225, 29, 72, 0.1);
 }
 
 /* Side-by-Side Debate Columns (Screen 4) */

@@ -15,6 +15,7 @@ import {
   Play,
   Plus,
   Trash2,
+  X,
 } from 'lucide-react';
 import { ConvergingBraid } from './components/BraidedFlow';
 import { getHarnessMeta, HarnessIcon } from './components/HarnessIcon';
@@ -67,6 +68,7 @@ export function RoomsView({
   const [topicExpanded, setTopicExpanded] = useState(false);
   const [expandedAgreed, setExpandedAgreed] = useState<number | null>(null);
   const [showDebateControls, setShowDebateControls] = useState(false);
+  const [dismissedError, setDismissedError] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const prevPostCountRef = useRef<number>(0);
 
@@ -864,9 +866,24 @@ export function RoomsView({
                 </div>
               )}
 
-              {detail.debate?.lastError && !isDebating && (
-                <div className="room-error-note">Last run note: {detail.debate.lastError}</div>
-              )}
+              {detail.debate?.lastError &&
+                !isDebating &&
+                dismissedError !== detail.debate.lastError && (
+                  <div className="room-error-note">
+                    <span>
+                      <strong>Last run note:</strong> {detail.debate.lastError}
+                    </span>
+                    <button
+                      type="button"
+                      className="room-error-dismiss"
+                      onClick={() => setDismissedError(detail.debate?.lastError ?? null)}
+                      title="Dismiss notice"
+                      aria-label="Dismiss notice"
+                    >
+                      <X size={14} />
+                    </button>
+                  </div>
+                )}
 
               {/* MAIN ROOM BODY: Converged Consensus View OR Side-by-Side Debate View OR Full Posts Stream */}
               {detail.posts.length === 0 ? (
