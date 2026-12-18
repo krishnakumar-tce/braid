@@ -29,6 +29,7 @@ import { getHarnessMeta, HarnessIcon } from './HarnessIcon';
 
 interface ThreadDetailViewProps {
   detail: ThreadDetailDto;
+  initialTab?: 'overview' | 'conversation' | 'files';
   projects: ProjectDto[];
   onBackToList: () => void;
   onSelectThread: (threadId: string) => void;
@@ -40,6 +41,7 @@ interface ThreadDetailViewProps {
 
 export function ThreadDetailView({
   detail,
+  initialTab,
   projects,
   onBackToList,
   onSelectThread,
@@ -51,18 +53,39 @@ export function ThreadDetailView({
   const latestCp = detail.checkpoints[0] ?? null;
   const artifacts = useMemo(() => extractThreadArtifacts(detail), [detail]);
   const [activeTab, setActiveTab] = useState<'overview' | 'conversation' | 'files'>(
-    latestCp ? 'overview' : 'conversation',
+    initialTab ?? (latestCp ? 'overview' : 'conversation'),
   );
-  const [menuOpen, setMenuOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState<'header' | 'floating' | null>(null);
+  const [showFloatingBar, setShowFloatingBar] = useState(false);
   const [expandedDecision, setExpandedDecision] = useState<number | null>(null);
   const [checkedItems, setCheckedItems] = useState<Record<string, boolean>>({});
+  const pageRootRef = useRef<HTMLDivElement>(null);
+  const tabsRef = useRef<HTMLDivElement>(null);
   const convEndRef = useRef<HTMLDivElement>(null);
-  const convTopRef = useRef<HTMLDivElement>(null);
+
+  const getScrollContainer = (): HTMLElement | null =>
+    (pageRootRef.current?.closest('.view-viewport') as HTMLElement | null) ?? null;
+
+  const scrollToTop = (smooth = true) => {
+    const scroller = getScrollContainer();
+    if (scroller) {
+      scroller.scrollTo({ top: 0, behavior: smooth ? 'smooth' : 'auto' });
+    }
+  };
+
+  const scrollToBottom = (smooth = false) => {
+    const scroller = getScrollContainer();
+    if (scroller) {
+      scroller.scrollTo({ top: scroller.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
+    } else {
+      convEndRef.current?.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block: 'end' });
+    }
+  };
 
   // Reset tab sensibly when switching threads
   useEffect(() => {
-    setActiveTab(detail.checkpoints.length > 0 ? 'overview' : 'conversation');
-    setMenuOpen(false);
+    setActiveTab(initialTab ?? (detail.checkpoints.length > 0 ? 'overview' : 'conversation'));
+    setMenuOpen(null);
     setExpandedDecision(null);
     try {
       const saved = localStorage.getItem(`braid-upnext-${detail.thread.id}`);
@@ -70,7 +93,61 @@ export function ThreadDetailView({
     } catch {
       setCheckedItems({});
     }
-  }, [detail.thread.id, detail.checkpoints.length]);
+  }, [detail.thread.id, detail.checkpoints.length, initialTab]);
+
+  // Always auto-scroll straight to the bottom whenever viewing Conversation with turns
+  useEffect(() => {
+    if (activeTab !== 'conversation' || detail.turns.length === 0) {
+      scrollToTop(false);
+      setShowFloatingBar(false);
+      return;
+    }
+
+    let raf2 = 0;
+    const raf1 = requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(() => {
+        scrollToBottom(false);
+        const scroller = getScrollContainer();
+        if (scroller) {
+          setShowFloatingBar(scroller.scrollTop > 180);
+        }
+      });
+    });
+
+    return () => {
+      cancelAnimationFrame(raf1);
+      cancelAnimationFrame(raf2);
+    };
+  }, [activeTab, detail.thread.id, detail.turns.length]);
+
+  // Track scroll position to float the sticky action bar whenever header/tabs scroll out of view
+  useEffect(() => {
+    const scroller = getScrollContainer();
+    if (!scroller) return;
+
+    const handleScroll = () => {
+      const threshold = tabsRef.current
+        ? Math.max(140, tabsRef.current.offsetTop + tabsRef.current.offsetHeight - 16)
+        : 220;
+      const shouldShow = scroller.scrollTop > threshold;
+      setShowFloatingBar(shouldShow);
+      if (!shouldShow) {
+        setMenuOpen((prev) => (prev === 'floating' ? null : prev));
+      }
+    };
+
+    handleScroll();
+    scroller.addEventListener('scroll', handleScroll, { passive: true });
+    return () => scroller.removeEventListener('scroll', handleScroll);
+  }, [detail.thread.id, activeTab]);
+
+  const handleTabSwitch = (next: 'overview' | 'conversation' | 'files') => {
+    setMenuOpen(null);
+    setActiveTab(next);
+    if (next !== 'conversation') {
+      scrollToTop(true);
+    }
+  };
 
   const toggleUpNext = (key: string) => {
     setCheckedItems((prev) => {
@@ -119,8 +196,157 @@ export function ThreadDetailView({
       ? `Projects / ${detail.thread.workspace}`
       : `Threads / ${harnessMeta.label}`;
 
+  const renderOverflowMenu = () => (
+    <div className="popover-menu" onMouseLeave={() => setMenuOpen(null)}>
+      {detail.openAction && (
+        <button
+          type="button"
+          className="popover-item"
+          onClick={() => {
+            setMenuOpen(null);
+            onOpenNative(detail.thread.id);
+          }}
+        >
+          <ExternalLink size={14} />
+          <span>{detail.openAction.label}</span>
+        </button>
+      )}
+      <button
+        type="button"
+        className="popover-item"
+        onClick={() => {
+          setMenuOpen(null);
+          onCopyText('Braid URI', detail.braidUri);
+        }}
+      >
+        <Copy size={14} />
+        <span>Copy URI ({detail.braidUri.slice(0, 18)}…)</span>
+      </button>
+      <button
+        type="button"
+        className="popover-item"
+        onClick={() => {
+          setMenuOpen(null);
+          onCopyText(
+            'MCP pull prompt',
+            `Pull handoff ${detail.braidUri} from Braid MCP and continue from where we left off.`,
+          );
+        }}
+      >
+        <Copy size={14} />
+        <span>Copy quick MCP prompt</span>
+      </button>
+      {projects.length > 0 && (
+        <>
+          <div className="popover-divider" />
+          <div className="popover-section-label">Assign to project</div>
+          {projects.map((p) => (
+            <button
+              key={p.slug}
+              type="button"
+              className="popover-item"
+              onClick={() => {
+                setMenuOpen(null);
+                onAssignProject(detail.thread.id, p.slug);
+              }}
+            >
+              <Folder size={13} />
+              <span>{p.name}</span>
+              {detail.thread.workspace.toLowerCase() === p.slug.toLowerCase() && (
+                <Check size={13} style={{ marginLeft: 'auto', color: 'var(--violet)' }} />
+              )}
+            </button>
+          ))}
+        </>
+      )}
+    </div>
+  );
+
   return (
-    <div className="page-container detail-page">
+    <div className="page-container detail-page" ref={pageRootRef}>
+      {/* Sticky Floating Action & Tab Bar (visible whenever scrolled past header) */}
+      <div className="floating-bar-anchor" aria-hidden={!showFloatingBar}>
+        <div className={`floating-thread-bar ${showFloatingBar ? 'is-visible' : ''}`}>
+          <button
+            type="button"
+            className="floating-bar-identity"
+            onClick={() => scrollToTop(true)}
+            title="Scroll back to top"
+          >
+            <HarnessIcon harness={detail.thread.harness} size={22} framed />
+            <span className="floating-bar-title">{detail.thread.title}</span>
+          </button>
+
+          <div className="floating-bar-tabs">
+            <button
+              type="button"
+              className={`floating-tab ${activeTab === 'overview' ? 'active' : ''}`}
+              onClick={() => handleTabSwitch('overview')}
+            >
+              Overview
+            </button>
+            <button
+              type="button"
+              className={`floating-tab ${activeTab === 'conversation' ? 'active' : ''}`}
+              onClick={() => handleTabSwitch('conversation')}
+            >
+              Conversation
+              {detail.turns.length > 0 && <span className="floating-tab-count">{detail.turns.length}</span>}
+            </button>
+            <button
+              type="button"
+              className={`floating-tab ${activeTab === 'files' ? 'active' : ''}`}
+              onClick={() => handleTabSwitch('files')}
+            >
+              Files
+              {artifacts.length > 0 && <span className="floating-tab-count">{artifacts.length}</span>}
+            </button>
+          </div>
+
+          <div className="floating-bar-actions">
+            {activeTab === 'conversation' && detail.turns.length > 0 && (
+              <>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  onClick={() => scrollToTop(true)}
+                  title="Jump to top"
+                  aria-label="Jump to top"
+                >
+                  <ArrowUp size={15} />
+                </button>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  onClick={() => scrollToBottom(true)}
+                  title="Jump to latest message"
+                  aria-label="Jump to latest message"
+                >
+                  <ArrowDown size={15} />
+                </button>
+              </>
+            )}
+
+            <button type="button" className="btn-violet btn-sm" onClick={onContinueIn}>
+              Continue in…
+              <ArrowUpRight size={14} />
+            </button>
+
+            <div className="popover-anchor">
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => setMenuOpen((v) => (v === 'floating' ? null : 'floating'))}
+                aria-label="More actions"
+              >
+                <MoreHorizontal size={17} />
+              </button>
+              {menuOpen === 'floating' && renderOverflowMenu()}
+            </div>
+          </div>
+        </div>
+      </div>
+
       {/* Breadcrumb */}
       <div className="breadcrumb-row">
         <button type="button" className="breadcrumb-link" onClick={onBackToList}>
@@ -157,77 +383,13 @@ export function ThreadDetailView({
             <button
               type="button"
               className="icon-btn"
-              onClick={() => setMenuOpen((v) => !v)}
+              onClick={() => setMenuOpen((v) => (v === 'header' ? null : 'header'))}
               aria-label="More actions"
             >
               <MoreHorizontal size={18} />
             </button>
 
-            {menuOpen && (
-              <div className="popover-menu" onMouseLeave={() => setMenuOpen(false)}>
-                {detail.openAction && (
-                  <button
-                    type="button"
-                    className="popover-item"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      onOpenNative(detail.thread.id);
-                    }}
-                  >
-                    <ExternalLink size={14} />
-                    <span>{detail.openAction.label}</span>
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="popover-item"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    onCopyText('Braid URI', detail.braidUri);
-                  }}
-                >
-                  <Copy size={14} />
-                  <span>Copy URI ({detail.braidUri.slice(0, 18)}…)</span>
-                </button>
-                <button
-                  type="button"
-                  className="popover-item"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    onCopyText(
-                      'MCP pull prompt',
-                      `Pull handoff ${detail.braidUri} from Braid MCP and continue from where we left off.`,
-                    );
-                  }}
-                >
-                  <Copy size={14} />
-                  <span>Copy quick MCP prompt</span>
-                </button>
-                {projects.length > 0 && (
-                  <>
-                    <div className="popover-divider" />
-                    <div className="popover-section-label">Assign to project</div>
-                    {projects.map((p) => (
-                      <button
-                        key={p.slug}
-                        type="button"
-                        className="popover-item"
-                        onClick={() => {
-                          setMenuOpen(false);
-                          onAssignProject(detail.thread.id, p.slug);
-                        }}
-                      >
-                        <Folder size={13} />
-                        <span>{p.name}</span>
-                        {detail.thread.workspace.toLowerCase() === p.slug.toLowerCase() && (
-                          <Check size={13} style={{ marginLeft: 'auto', color: 'var(--violet)' }} />
-                        )}
-                      </button>
-                    ))}
-                  </>
-                )}
-              </div>
-            )}
+            {menuOpen === 'header' && renderOverflowMenu()}
           </div>
         </div>
       </div>
@@ -256,18 +418,18 @@ export function ThreadDetailView({
       </section>
 
       {/* Underlined 3-Tab Sub-Navigation */}
-      <div className="underline-tabs">
+      <div className="underline-tabs" ref={tabsRef}>
         <button
           type="button"
           className={`underline-tab ${activeTab === 'overview' ? 'active' : ''}`}
-          onClick={() => setActiveTab('overview')}
+          onClick={() => handleTabSwitch('overview')}
         >
           Overview
         </button>
         <button
           type="button"
           className={`underline-tab ${activeTab === 'conversation' ? 'active' : ''}`}
-          onClick={() => setActiveTab('conversation')}
+          onClick={() => handleTabSwitch('conversation')}
         >
           Conversation
           {detail.turns.length > 0 && <span className="tab-count">{detail.turns.length}</span>}
@@ -275,7 +437,7 @@ export function ThreadDetailView({
         <button
           type="button"
           className={`underline-tab ${activeTab === 'files' ? 'active' : ''}`}
-          onClick={() => setActiveTab('files')}
+          onClick={() => handleTabSwitch('files')}
         >
           Files
           {artifacts.length > 0 && <span className="tab-count">{artifacts.length}</span>}
@@ -436,7 +598,6 @@ export function ThreadDetailView({
       {/* TAB 2: CONVERSATION */}
       {activeTab === 'conversation' && (
         <div className="conversation-tab">
-          <div ref={convTopRef} />
           {detail.turns.length === 0 ? (
             <div className="empty-card-inline">
               This is a checkpoint-only thread (no raw local turns stored). Check the{' '}
@@ -449,7 +610,7 @@ export function ThreadDetailView({
                 <button
                   type="button"
                   className="btn-soft-sm"
-                  onClick={() => convEndRef.current?.scrollIntoView({ behavior: 'smooth' })}
+                  onClick={() => scrollToBottom(true)}
                 >
                   <ArrowDown size={13} />
                   Jump to latest
@@ -484,7 +645,7 @@ export function ThreadDetailView({
                 <button
                   type="button"
                   className="btn-soft-sm"
-                  onClick={() => convTopRef.current?.scrollIntoView({ behavior: 'smooth' })}
+                  onClick={() => scrollToTop(true)}
                 >
                   <ArrowUp size={13} />
                   Back to top

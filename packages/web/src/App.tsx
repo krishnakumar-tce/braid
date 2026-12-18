@@ -29,6 +29,7 @@ type NavView = 'home' | 'threads' | 'checkpoints' | 'thread-detail' | 'rooms' | 
 interface RouteState {
   view: NavView;
   threadId?: string | null;
+  initialTab?: 'overview' | 'conversation' | 'files';
   roomSlug?: string | null;
   projectSlug?: string;
   query?: string;
@@ -279,8 +280,8 @@ export function App() {
   }, [currentRoute.view, navigate]);
 
   const handleOpenThread = useCallback(
-    (threadId: string) => {
-      navigate({ view: 'thread-detail', threadId });
+    (threadId: string, initialTab?: 'overview' | 'conversation' | 'files') => {
+      navigate({ view: 'thread-detail', threadId, initialTab });
     },
     [navigate],
   );
@@ -742,7 +743,7 @@ export function App() {
               onToggleCheckpointed={() => setOnlyCheckpointed((v) => !v)}
               onChangeSort={setSortMode}
               onSelectHit={setSelectedHitId}
-              onOpenFullThread={handleOpenThread}
+              onOpenFullThread={(tid) => handleOpenThread(tid, 'conversation')}
               onContinueThread={(tid) => void handleContinueThread(tid)}
             />
           )}
@@ -750,6 +751,7 @@ export function App() {
           {currentRoute.view === 'thread-detail' && activeDetail && (
             <ThreadDetailView
               detail={activeDetail}
+              initialTab={currentRoute.initialTab}
               projects={projects}
               onBackToList={() => {
                 if (canGoBack) goBack();
