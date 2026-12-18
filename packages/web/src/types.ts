@@ -110,11 +110,14 @@ export interface StatsDto {
     totalThreads: number;
     totalTurns: number;
     totalCheckpoints: number;
+    totalRoutines?: number;
     totalEdges: number;
     byHarness: Array<{
       harness: string;
       threads: number;
+      conversations?: number;
       checkpoints: number;
+      routines?: number;
       lastUpdatedAt: string | null;
     }>;
   };

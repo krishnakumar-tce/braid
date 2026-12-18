@@ -51,9 +51,23 @@ export function ThreadDetailView({
   onCopyText,
 }: ThreadDetailViewProps) {
   const latestCp = detail.checkpoints[0] ?? null;
+  const isRoutine = detail.thread.threadKind === 'task';
+  const isCheckpointOnly = detail.turns.length === 0 && detail.checkpoints.length > 0;
   const artifacts = useMemo(() => extractThreadArtifacts(detail), [detail]);
-  const [activeTab, setActiveTab] = useState<'overview' | 'conversation' | 'files'>(
-    initialTab ?? (latestCp ? 'overview' : 'conversation'),
+
+  const resolveInitialTab = (
+    requested?: 'overview' | 'conversation' | 'files',
+  ): 'overview' | 'conversation' | 'files' => {
+    if (detail.turns.length === 0 && detail.checkpoints.length > 0) {
+      return requested === 'files' ? 'files' : 'overview';
+    }
+    if (requested) return requested;
+    if (detail.thread.threadKind === 'task') return 'conversation';
+    return detail.checkpoints.length > 0 ? 'overview' : 'conversation';
+  };
+
+  const [activeTab, setActiveTab] = useState<'overview' | 'conversation' | 'files'>(() =>
+    resolveInitialTab(initialTab),
   );
   const [menuOpen, setMenuOpen] = useState<'header' | 'floating' | null>(null);
   const [showFloatingBar, setShowFloatingBar] = useState(false);
@@ -84,7 +98,7 @@ export function ThreadDetailView({
 
   // Reset tab sensibly when switching threads
   useEffect(() => {
-    setActiveTab(initialTab ?? (detail.checkpoints.length > 0 ? 'overview' : 'conversation'));
+    setActiveTab(resolveInitialTab(initialTab));
     setMenuOpen(null);
     setExpandedDecision(null);
     try {
@@ -93,11 +107,11 @@ export function ThreadDetailView({
     } catch {
       setCheckedItems({});
     }
-  }, [detail.thread.id, detail.checkpoints.length, initialTab]);
+  }, [detail.thread.id, detail.checkpoints.length, detail.turns.length, detail.thread.threadKind, initialTab]);
 
-  // Always auto-scroll straight to the bottom whenever viewing Conversation with turns
+  // Always auto-scroll straight to the bottom whenever viewing multi-turn Conversation
   useEffect(() => {
-    if (activeTab !== 'conversation' || detail.turns.length === 0) {
+    if (activeTab !== 'conversation' || detail.turns.length <= 1) {
       scrollToTop(false);
       setShowFloatingBar(false);
       return;
@@ -192,9 +206,13 @@ export function ThreadDetailView({
   }, [latestCp]);
 
   const breadcrumbParent =
-    detail.thread.workspace && detail.thread.workspace !== 'default'
-      ? `Projects / ${detail.thread.workspace}`
-      : `Threads / ${harnessMeta.label}`;
+    isRoutine
+      ? `Routines / ${harnessMeta.label}`
+      : isCheckpointOnly
+        ? `Checkpoints / ${harnessMeta.label}`
+        : detail.thread.workspace && detail.thread.workspace !== 'default'
+          ? `Projects / ${detail.thread.workspace}`
+          : `Threads / ${harnessMeta.label}`;
 
   const renderOverflowMenu = () => (
     <div className="popover-menu" onMouseLeave={() => setMenuOpen(null)}>
@@ -285,14 +303,18 @@ export function ThreadDetailView({
             >
               Overview
             </button>
-            <button
-              type="button"
-              className={`floating-tab ${activeTab === 'conversation' ? 'active' : ''}`}
-              onClick={() => handleTabSwitch('conversation')}
-            >
-              Conversation
-              {detail.turns.length > 0 && <span className="floating-tab-count">{detail.turns.length}</span>}
-            </button>
+            {!isCheckpointOnly && (
+              <button
+                type="button"
+                className={`floating-tab ${activeTab === 'conversation' ? 'active' : ''}`}
+                onClick={() => handleTabSwitch('conversation')}
+              >
+                {isRoutine ? 'Routine' : 'Conversation'}
+                {!isRoutine && detail.turns.length > 0 && (
+                  <span className="floating-tab-count">{detail.turns.length}</span>
+                )}
+              </button>
+            )}
             <button
               type="button"
               className={`floating-tab ${activeTab === 'files' ? 'active' : ''}`}
@@ -417,7 +439,7 @@ export function ThreadDetailView({
         />
       </section>
 
-      {/* Underlined 3-Tab Sub-Navigation */}
+      {/* Underlined Tab Sub-Navigation */}
       <div className="underline-tabs" ref={tabsRef}>
         <button
           type="button"
@@ -426,14 +448,18 @@ export function ThreadDetailView({
         >
           Overview
         </button>
-        <button
-          type="button"
-          className={`underline-tab ${activeTab === 'conversation' ? 'active' : ''}`}
-          onClick={() => handleTabSwitch('conversation')}
-        >
-          Conversation
-          {detail.turns.length > 0 && <span className="tab-count">{detail.turns.length}</span>}
-        </button>
+        {!isCheckpointOnly && (
+          <button
+            type="button"
+            className={`underline-tab ${activeTab === 'conversation' ? 'active' : ''}`}
+            onClick={() => handleTabSwitch('conversation')}
+          >
+            {isRoutine ? 'Routine' : 'Conversation'}
+            {!isRoutine && detail.turns.length > 0 && (
+              <span className="tab-count">{detail.turns.length}</span>
+            )}
+          </button>
+        )}
         <button
           type="button"
           className={`underline-tab ${activeTab === 'files' ? 'active' : ''}`}

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeft,
   ArrowRight,
+  CalendarClock,
   Clock,
   Folder,
   Home,
@@ -24,7 +25,15 @@ import { ThreadDetailView } from './components/ThreadDetailView';
 import { RoomsView } from './RoomsView';
 import type { HomeFeedDto, ProjectDto, SearchHit, StatsDto, ThreadDetailDto } from './types';
 
-type NavView = 'home' | 'threads' | 'checkpoints' | 'thread-detail' | 'rooms' | 'connections' | 'settings';
+type NavView =
+  | 'home'
+  | 'threads'
+  | 'checkpoints'
+  | 'routines'
+  | 'thread-detail'
+  | 'rooms'
+  | 'connections'
+  | 'settings';
 
 interface RouteState {
   view: NavView;
@@ -147,6 +156,9 @@ export function App() {
     if (currentRoute.view === 'checkpoints') {
       setOnlyCheckpointed(true);
       setProjectSlug(currentRoute.projectSlug ?? '');
+    } else if (currentRoute.view === 'routines') {
+      setOnlyCheckpointed(false);
+      setProjectSlug(currentRoute.projectSlug ?? '');
     } else if (currentRoute.view === 'threads') {
       setOnlyCheckpointed(false);
       if (currentRoute.projectSlug !== undefined) {
@@ -200,14 +212,27 @@ export function App() {
   const fetchSearch = useCallback(async () => {
     setLoadingHits(true);
     try {
-      const limit = query.trim() ? '40' : '100';
+      const isGlobalSearch = query.trim().length > 0;
+      const limit = isGlobalSearch ? '40' : '100';
       const params = new URLSearchParams({ q: query, limit });
       if (harness) params.set('harness', harness);
       if (projectSlug) params.set('workspace', projectSlug);
       const sinceIso = computeSinceIso(timeRange);
       if (sinceIso) params.set('since', sinceIso);
-      if (onlyCheckpointed) params.set('checkpointed', 'true');
-      if (query.trim()) params.set('sort', sortMode);
+
+      if (isGlobalSearch) {
+        // Global search (Cmd+K / search bar) searches across Threads + Checkpoints + Routines
+        if (onlyCheckpointed) params.set('checkpointed', 'true');
+        params.set('sort', sortMode);
+      } else if (currentRoute.view === 'routines') {
+        params.set('threadKind', 'task');
+      } else if (currentRoute.view === 'checkpoints' || onlyCheckpointed) {
+        params.set('checkpointed', 'true');
+      } else if (currentRoute.view === 'threads') {
+        // Threads view shows real conversations only (no background routines, no 0-turn checkpoint briefs)
+        params.set('threadKind', 'chat');
+        if (!projectSlug) params.set('has_turns', 'true');
+      }
 
       const res = await fetch(`/api/search?${params.toString()}`);
       if (res.ok) {
@@ -225,19 +250,30 @@ export function App() {
     } finally {
       setLoadingHits(false);
     }
-  }, [query, harness, projectSlug, timeRange, onlyCheckpointed, sortMode]);
+  }, [currentRoute.view, query, harness, projectSlug, timeRange, onlyCheckpointed, sortMode]);
 
   useEffect(() => {
-    if (currentRoute.view !== 'threads' && currentRoute.view !== 'checkpoints') return;
+    if (
+      currentRoute.view !== 'threads' &&
+      currentRoute.view !== 'checkpoints' &&
+      currentRoute.view !== 'routines'
+    ) {
+      return;
+    }
     const timer = setTimeout(() => {
       void fetchSearch();
     }, 120);
     return () => clearTimeout(timer);
   }, [currentRoute.view, fetchSearch]);
 
-  // Fetch preview detail in Search/Threads view
+  // Fetch preview detail in Search/Threads/Checkpoints/Routines view
   useEffect(() => {
-    if ((currentRoute.view === 'threads' || currentRoute.view === 'checkpoints') && selectedHitId) {
+    if (
+      (currentRoute.view === 'threads' ||
+        currentRoute.view === 'checkpoints' ||
+        currentRoute.view === 'routines') &&
+      selectedHitId
+    ) {
       let cancelled = false;
       void fetchThreadById(selectedHitId).then((d) => {
         if (!cancelled && d) setPreviewDetail(d);
@@ -333,7 +369,11 @@ export function App() {
       const data = (await res.json()) as { scanned: number };
       showToast(`Scan complete (${data.scanned} files refreshed)`);
       await Promise.all([fetchStats(), fetchHome()]);
-      if (currentRoute.view === 'threads' || currentRoute.view === 'checkpoints') {
+      if (
+        currentRoute.view === 'threads' ||
+        currentRoute.view === 'checkpoints' ||
+        currentRoute.view === 'routines'
+      ) {
         await fetchSearch();
       }
     }
@@ -374,6 +414,7 @@ export function App() {
 
   const searchHeading = useMemo(() => {
     if (query.trim()) return 'Search results';
+    if (currentRoute.view === 'routines') return 'Routines';
     if (currentRoute.view === 'checkpoints' || onlyCheckpointed) return 'Checkpoints';
     if (projectSlug) {
       const found = projects.find((p) => p.slug === projectSlug);
@@ -382,11 +423,23 @@ export function App() {
     return 'Threads';
   }, [query, currentRoute.view, onlyCheckpointed, projectSlug, projects]);
 
+  const listViewMode: 'threads' | 'checkpoints' | 'routines' | 'search' = query.trim()
+    ? 'search'
+    : currentRoute.view === 'routines'
+      ? 'routines'
+      : currentRoute.view === 'checkpoints'
+        ? 'checkpoints'
+        : 'threads';
+
   const activeNav =
     currentRoute.view === 'thread-detail'
-      ? projectSlug
-        ? `project:${projectSlug}`
-        : 'threads'
+      ? activeDetail?.thread.threadKind === 'task'
+        ? 'routines'
+        : activeDetail?.thread.turnCount === 0 && activeDetail?.thread.hasCheckpoint
+          ? 'checkpoints'
+          : projectSlug
+            ? `project:${projectSlug}`
+            : 'threads'
       : currentRoute.view === 'threads' && projectSlug
         ? `project:${projectSlug}`
         : currentRoute.view;
@@ -418,9 +471,11 @@ export function App() {
               type="button"
               className={`nav-item ${activeNav === 'threads' ? 'active' : ''}`}
               onClick={() => {
+                setQuery('');
+                setHarness('');
                 setProjectSlug('');
                 setOnlyCheckpointed(false);
-                navigate({ view: 'threads', projectSlug: '' });
+                navigate({ view: 'threads', projectSlug: '', query: '' });
               }}
             >
               <Layers size={16} />
@@ -431,6 +486,8 @@ export function App() {
               type="button"
               className={`nav-item ${activeNav === 'checkpoints' ? 'active' : ''}`}
               onClick={() => {
+                setQuery('');
+                setHarness('');
                 setProjectSlug('');
                 setOnlyCheckpointed(true);
                 navigate({ view: 'checkpoints', projectSlug: '' });
@@ -440,6 +497,24 @@ export function App() {
               <span>Checkpoints</span>
               {stats && stats.stats.totalCheckpoints > 0 && (
                 <span className="nav-badge">{stats.stats.totalCheckpoints}</span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              className={`nav-item ${activeNav === 'routines' ? 'active' : ''}`}
+              onClick={() => {
+                setQuery('');
+                setHarness('');
+                setProjectSlug('');
+                setOnlyCheckpointed(false);
+                navigate({ view: 'routines', projectSlug: '' });
+              }}
+            >
+              <CalendarClock size={16} />
+              <span>Routines</span>
+              {stats && (stats.stats.totalRoutines ?? 0) > 0 && (
+                <span className="nav-badge">{stats.stats.totalRoutines}</span>
               )}
             </button>
 
@@ -638,7 +713,11 @@ export function App() {
                 onChange={(e) => {
                   const val = e.target.value;
                   setQuery(val);
-                  if (currentRoute.view !== 'threads' && currentRoute.view !== 'checkpoints') {
+                  if (
+                    currentRoute.view !== 'threads' &&
+                    currentRoute.view !== 'checkpoints' &&
+                    currentRoute.view !== 'routines'
+                  ) {
                     navigate({ view: 'threads', query: val });
                   }
                 }}
@@ -710,12 +789,17 @@ export function App() {
                 setOnlyCheckpointed(false);
                 navigate({ view: 'threads', projectSlug: slug, query: '' });
               }}
-              onFilterHarness={(harnessId) => {
+              onFilterHarness={(harnessId, preferCheckpoints) => {
                 setQuery('');
                 setProjectSlug('');
                 setHarness(harnessId);
-                setOnlyCheckpointed(false);
-                navigate({ view: 'threads', projectSlug: '', query: '' });
+                if (preferCheckpoints) {
+                  setOnlyCheckpointed(true);
+                  navigate({ view: 'checkpoints', projectSlug: '' });
+                } else {
+                  setOnlyCheckpointed(false);
+                  navigate({ view: 'threads', projectSlug: '', query: '' });
+                }
               }}
               onOpenConnections={() => navigate({ view: 'connections' })}
               onCopyText={(label, txt) => void copyText(label, txt)}
@@ -723,9 +807,12 @@ export function App() {
             />
           )}
 
-          {(currentRoute.view === 'threads' || currentRoute.view === 'checkpoints') && (
+          {(currentRoute.view === 'threads' ||
+            currentRoute.view === 'checkpoints' ||
+            currentRoute.view === 'routines') && (
             <SearchThreadsView
               heading={searchHeading}
+              viewMode={listViewMode}
               query={query}
               harness={harness}
               projectSlug={projectSlug}
@@ -743,7 +830,12 @@ export function App() {
               onToggleCheckpointed={() => setOnlyCheckpointed((v) => !v)}
               onChangeSort={setSortMode}
               onSelectHit={setSelectedHitId}
-              onOpenFullThread={(tid) => handleOpenThread(tid, 'conversation')}
+              onOpenFullThread={(tid, preferredTab) =>
+                handleOpenThread(
+                  tid,
+                  preferredTab ?? (currentRoute.view === 'checkpoints' ? 'overview' : 'conversation'),
+                )
+              }
               onContinueThread={(tid) => void handleContinueThread(tid)}
             />
           )}

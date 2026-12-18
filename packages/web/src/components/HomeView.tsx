@@ -39,7 +39,7 @@ interface HomeViewProps {
   onOpenNewRoom: () => void;
   onOpenAllThreads: () => void;
   onOpenProject: (slug: string) => void;
-  onFilterHarness: (harnessId: string) => void;
+  onFilterHarness: (harnessId: string, preferCheckpoints?: boolean) => void;
   onOpenConnections: () => void;
   onCopyText: (label: string, text: string) => void;
   onContinueThread: (threadId: string) => void;
@@ -66,9 +66,13 @@ export function HomeView({
   const appCount = stats?.stats.byHarness.length ?? 7;
 
   const countsByHarness = useMemo(() => {
-    const map = new Map<string, number>();
+    const map = new Map<string, { total: number; conversations: number; checkpoints: number }>();
     for (const row of stats?.stats.byHarness ?? []) {
-      map.set(row.harness, row.threads);
+      map.set(row.harness, {
+        total: row.threads,
+        conversations: row.conversations ?? row.threads,
+        checkpoints: row.checkpoints,
+      });
     }
     return map;
   }, [stats]);
@@ -221,14 +225,15 @@ export function HomeView({
 
           <div className="sync-app-chips">
             {AUTO_SYNCED_APPS.map((app) => {
-              const count = countsByHarness.get(app.id) ?? 0;
+              const info = countsByHarness.get(app.id);
+              const count = info?.conversations ?? info?.total ?? 0;
               return (
                 <button
                   key={app.id}
                   type="button"
                   className="sync-app-chip"
-                  onClick={() => onFilterHarness(app.id)}
-                  title={`${app.label} (${app.note}) — ${count.toLocaleString()} indexed`}
+                  onClick={() => onFilterHarness(app.id, false)}
+                  title={`${app.label} (${app.note}) — ${count.toLocaleString()} conversations indexed`}
                 >
                   <HarnessIcon harness={app.id} size={17} />
                   <span>{app.label}</span>
@@ -258,8 +263,10 @@ export function HomeView({
                 <button
                   type="button"
                   className="sync-mini-app"
-                  onClick={() => onFilterHarness('chatgpt')}
-                  title="Filter ChatGPT threads"
+                  onClick={() =>
+                    onFilterHarness('chatgpt', (countsByHarness.get('chatgpt')?.conversations ?? 0) === 0)
+                  }
+                  title="Filter ChatGPT threads or checkpoints"
                 >
                   <HarnessIcon harness="chatgpt" size={16} />
                   <span>ChatGPT</span>
@@ -267,8 +274,10 @@ export function HomeView({
                 <button
                   type="button"
                   className="sync-mini-app"
-                  onClick={() => onFilterHarness('claude-chat')}
-                  title="Filter Claude Chat threads"
+                  onClick={() =>
+                    onFilterHarness('claude-chat', (countsByHarness.get('claude-chat')?.conversations ?? 0) === 0)
+                  }
+                  title="Filter Claude Chat threads or checkpoints"
                 >
                   <HarnessIcon harness="claude-chat" size={16} />
                   <span>Claude Chat</span>
@@ -298,8 +307,10 @@ export function HomeView({
                 <button
                   type="button"
                   className="sync-mini-app"
-                  onClick={() => onFilterHarness('gemini-mac')}
-                  title="Filter Gemini Mac threads"
+                  onClick={() =>
+                    onFilterHarness('gemini-mac', (countsByHarness.get('gemini-mac')?.conversations ?? 0) === 0)
+                  }
+                  title="Filter Gemini Mac checkpoints"
                 >
                   <HarnessIcon harness="gemini-mac" size={16} />
                   <span>Gemini Mac</span>

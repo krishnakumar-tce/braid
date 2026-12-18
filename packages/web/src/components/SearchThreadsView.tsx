@@ -28,6 +28,7 @@ const TIME_OPTIONS = [
 
 interface SearchThreadsViewProps {
   heading: string;
+  viewMode: 'threads' | 'checkpoints' | 'routines' | 'search';
   query: string;
   harness: string;
   projectSlug: string;
@@ -45,12 +46,13 @@ interface SearchThreadsViewProps {
   onToggleCheckpointed: () => void;
   onChangeSort: (v: 'relevance' | 'newest') => void;
   onSelectHit: (threadId: string) => void;
-  onOpenFullThread: (threadId: string) => void;
+  onOpenFullThread: (threadId: string, preferredTab?: 'overview' | 'conversation') => void;
   onContinueThread: (threadId: string) => void;
 }
 
 export function SearchThreadsView({
   heading,
+  viewMode,
   query,
   harness,
   projectSlug,
@@ -165,14 +167,16 @@ export function SearchThreadsView({
             ))}
           </select>
 
-          <button
-            type="button"
-            className={`filter-pill-btn ${onlyCheckpointed ? 'active' : ''}`}
-            onClick={onToggleCheckpointed}
-          >
-            <SlidersHorizontal size={13} />
-            Checkpoints only
-          </button>
+          {(viewMode === 'threads' || viewMode === 'search') && (
+            <button
+              type="button"
+              className={`filter-pill-btn ${onlyCheckpointed ? 'active' : ''}`}
+              onClick={onToggleCheckpointed}
+            >
+              <SlidersHorizontal size={13} />
+              Checkpoints only
+            </button>
+          )}
 
           <select
             className="filter-select filter-select-bare"
@@ -199,8 +203,20 @@ export function SearchThreadsView({
           ) : hits.length === 0 ? (
             <div className="empty-center">
               <img src="/brand/braid-mark.svg" alt="Braid" className="empty-brand-mark" />
-              <strong>No matching conversations</strong>
-              <p>Try widening your filters or searching another keyword.</p>
+              <strong>
+                {viewMode === 'routines'
+                  ? 'No scheduled routines indexed yet'
+                  : viewMode === 'checkpoints'
+                    ? 'No checkpoints saved yet'
+                    : 'No matching conversations'}
+              </strong>
+              <p>
+                {viewMode === 'routines'
+                  ? 'Automations from Grok Bot, Claude Code scheduled tasks, and future assistant routines appear here automatically.'
+                  : viewMode === 'checkpoints'
+                    ? 'Save a checkpoint from ChatGPT, Claude Chat, Gemini Mac, or any MCP-connected app to see it here.'
+                    : 'Try widening your filters or searching another keyword.'}
+              </p>
             </div>
           ) : (
             hits.map((hit) => {
@@ -224,7 +240,12 @@ export function SearchThreadsView({
                   type="button"
                   className={`search-hit-card ${isSelected ? 'selected' : ''}`}
                   onClick={() => onSelectHit(hit.threadId)}
-                  onDoubleClick={() => onOpenFullThread(hit.threadId)}
+                  onDoubleClick={() =>
+                    onOpenFullThread(
+                      hit.threadId,
+                      hit.turnCount === 0 && hit.hasCheckpoint ? 'overview' : viewMode === 'checkpoints' ? 'overview' : 'conversation',
+                    )
+                  }
                 >
                   <HarnessIcon harness={hit.harness} size={38} framed />
                   <div className="search-hit-body">
@@ -316,9 +337,22 @@ export function SearchThreadsView({
               <button
                 type="button"
                 className="link-btn preview-open-link"
-                onClick={() => onOpenFullThread(previewDetail.thread.id)}
+                onClick={() =>
+                  onOpenFullThread(
+                    previewDetail.thread.id,
+                    previewDetail.turns.length === 0 && previewDetail.checkpoints.length > 0
+                      ? 'overview'
+                      : viewMode === 'checkpoints'
+                        ? 'overview'
+                        : 'conversation',
+                  )
+                }
               >
-                Open full conversation
+                {previewDetail.thread.threadKind === 'task'
+                  ? 'Open routine details'
+                  : previewDetail.turns.length === 0 && previewDetail.checkpoints.length > 0
+                    ? 'Open checkpoint brief'
+                    : 'Open full conversation'}
                 <ArrowUpRight size={15} />
               </button>
 

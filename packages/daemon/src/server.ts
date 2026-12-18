@@ -191,6 +191,7 @@ export class BraidDaemon {
       const threadKind = (c.req.query('threadKind') as ThreadKind | undefined) || undefined;
       const since = c.req.query('since') || undefined;
       const onlyCheckpointed = c.req.query('checkpointed') === 'true';
+      const hasTurnsOnly = c.req.query('has_turns') === 'true';
       const sort = (c.req.query('sort') as 'relevance' | 'newest' | undefined) || undefined;
       const limit = Number(c.req.query('limit') ?? 12);
 
@@ -201,6 +202,7 @@ export class BraidDaemon {
         threadKind,
         since,
         onlyCheckpointed,
+        hasTurnsOnly,
         sort,
         limit: Number.isFinite(limit) ? limit : 12,
       });
@@ -214,6 +216,7 @@ export class BraidDaemon {
       const threadKind = (c.req.query('threadKind') as ThreadKind | undefined) || undefined;
       const since = c.req.query('since') || undefined;
       const onlyCheckpointed = c.req.query('checkpointed') === 'true';
+      const hasTurnsOnly = c.req.query('has_turns') === 'true';
       const limit = Number(c.req.query('limit') ?? 50);
       const offset = Number(c.req.query('offset') ?? 0);
 
@@ -223,6 +226,7 @@ export class BraidDaemon {
         threadKind,
         since,
         onlyCheckpointed,
+        hasTurnsOnly,
         limit: Number.isFinite(limit) ? limit : 50,
         offset: Number.isFinite(offset) ? offset : 0,
       });

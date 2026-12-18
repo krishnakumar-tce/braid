@@ -1218,6 +1218,7 @@ export class BraidStore {
         threadKind: options.threadKind,
         since: options.since,
         onlyCheckpointed: options.onlyCheckpointed,
+        hasTurnsOnly: options.hasTurnsOnly,
         limit,
       });
       const snippets = this.getThreadSnippetsBatch(threads.map((t) => t.id));
@@ -1263,6 +1264,9 @@ export class BraidStore {
     }
     if (options.onlyCheckpointed) {
       filterClauses.push('t.has_checkpoint = 1');
+    }
+    if (options.hasTurnsOnly) {
+      filterClauses.push('t.turn_count > 0');
     }
 
     const whereSql = filterClauses.length > 0 ? `AND ${filterClauses.join(' AND ')}` : '';
@@ -1861,6 +1865,7 @@ export class BraidStore {
       threadKind?: ThreadKind;
       since?: string;
       onlyCheckpointed?: boolean;
+      hasTurnsOnly?: boolean;
       limit?: number;
       offset?: number;
     } = {},
@@ -1887,6 +1892,9 @@ export class BraidStore {
     }
     if (filters.onlyCheckpointed) {
       clauses.push('t.has_checkpoint = 1');
+    }
+    if (filters.hasTurnsOnly) {
+      clauses.push('t.turn_count > 0');
     }
 
     const where = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
@@ -2034,17 +2042,18 @@ export class BraidStore {
         .prepare(`
           SELECT t.*
           FROM threads t
-          WHERE t.has_checkpoint = 1
-             OR EXISTS (SELECT 1 FROM edges e WHERE e.from_thread_id = t.id OR e.to_thread_id = t.id)
+          WHERE t.thread_kind <> 'task'
+            AND (t.has_checkpoint = 1
+             OR EXISTS (SELECT 1 FROM edges e WHERE e.from_thread_id = t.id OR e.to_thread_id = t.id))
           ORDER BY
             CASE WHEN EXISTS (SELECT 1 FROM edges e WHERE e.from_thread_id = t.id OR e.to_thread_id = t.id) THEN 1 ELSE 0 END DESC,
             t.updated_at DESC
           LIMIT 1
         `)
         .get() as RawThreadRow | undefined) ??
-      (this.db.prepare('SELECT * FROM threads ORDER BY updated_at DESC LIMIT 1').get() as
-        | RawThreadRow
-        | undefined);
+      (this.db
+        .prepare("SELECT * FROM threads WHERE thread_kind <> 'task' ORDER BY updated_at DESC LIMIT 1")
+        .get() as RawThreadRow | undefined);
 
     let hero: HomeFeed['hero'] = null;
     if (heroCandidate) {
@@ -2070,8 +2079,8 @@ export class BraidStore {
       recentRooms.map((r) => r.consensusThreadId).filter((id): id is string => Boolean(id)),
     );
 
-    const recentThreads = this.listThreads({ limit: 14 }).filter(
-      (t) => !roomConsensusIds.has(t.id),
+    const recentThreads = this.listThreads({ limit: 20 }).filter(
+      (t) => t.threadKind !== 'task' && !roomConsensusIds.has(t.id),
     );
     const threadSnippets = this.getThreadSnippetsBatch(recentThreads.map((t) => t.id));
 
@@ -2123,12 +2132,14 @@ export class BraidStore {
           (SELECT COUNT(*) FROM threads) AS totalThreads,
           (SELECT COUNT(*) FROM turns) AS totalTurns,
           (SELECT COUNT(*) FROM checkpoints) AS totalCheckpoints,
+          (SELECT COUNT(*) FROM threads WHERE thread_kind = 'task') AS totalRoutines,
           (SELECT COUNT(*) FROM edges) AS totalEdges
       `)
       .get() as {
       totalThreads: number;
       totalTurns: number;
       totalCheckpoints: number;
+      totalRoutines: number;
       totalEdges: number;
     };
 
@@ -2137,7 +2148,9 @@ export class BraidStore {
         SELECT
           harness,
           COUNT(*) AS threads,
+          SUM(CASE WHEN thread_kind = 'chat' AND turn_count > 0 THEN 1 ELSE 0 END) AS conversations,
           SUM(CASE WHEN has_checkpoint = 1 THEN 1 ELSE 0 END) AS checkpoints,
+          SUM(CASE WHEN thread_kind = 'task' THEN 1 ELSE 0 END) AS routines,
           MAX(updated_at) AS lastUpdatedAt
         FROM threads
         GROUP BY harness
@@ -2146,7 +2159,9 @@ export class BraidStore {
       .all() as Array<{
       harness: string;
       threads: number;
+      conversations: number;
       checkpoints: number;
+      routines: number;
       lastUpdatedAt: string | null;
     }>;
 
