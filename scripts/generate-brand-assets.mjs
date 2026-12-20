@@ -400,19 +400,21 @@ function buildBannerSvg(theme) {
   const escapeXml = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
   const pills = [
-    { label: 'ChatGPT & Codex', color: '#059669', x: 430, w: 162 },
-    { label: 'Claude & Code', color: '#ea580c', x: 604, w: 144 },
-    { label: 'Gemini Mac & CLI', color: '#0284c7', x: 760, w: 164 },
-    { label: 'Cursor', color: '#7c3aed', x: 936, w: 92 },
-    { label: 'Antigravity', color: '#4f46e5', x: 1040, w: 118 },
+    { label: 'ChatGPT & Codex', color: '#059669', x: 430, y: 218, w: 162 },
+    { label: 'Claude Chat & Code', color: '#ea580c', x: 604, y: 218, w: 176 },
+    { label: 'Gemini Mac & CLI', color: '#0284c7', x: 792, y: 218, w: 164 },
+    { label: 'Cursor', color: '#7c3aed', x: 968, y: 218, w: 94 },
+    { label: 'Antigravity', color: '#4f46e5', x: 430, y: 262, w: 120 },
+    { label: 'Grok Bot', color: isDark ? '#e2e8f0' : '#0f172a', x: 562, y: 262, w: 112 },
+    { label: 'Claude Duet', color: '#d97757', x: 686, y: 262, w: 132 },
   ];
 
   const pillMarkup = pills
     .map(
       (p) => `  <g>
-    <rect x="${p.x}" y="244" width="${p.w}" height="32" rx="16" fill="${pillBg}" stroke="${pillBorder}" stroke-width="1.2"/>
-    <circle cx="${p.x + 15}" cy="260" r="4.2" fill="${p.color}"/>
-    <text x="${p.x + 26}" y="264.5" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', sans-serif" font-size="13" font-weight="600" fill="${pillText}">${escapeXml(p.label)}</text>
+    <rect x="${p.x}" y="${p.y}" width="${p.w}" height="32" rx="16" fill="${pillBg}" stroke="${pillBorder}" stroke-width="1.2"/>
+    <circle cx="${p.x + 15}" cy="${p.y + 16}" r="4.2" fill="${p.color}"/>
+    <text x="${p.x + 26}" y="${p.y + 20.5}" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', sans-serif" font-size="13" font-weight="600" fill="${pillText}">${escapeXml(p.label)}</text>
   </g>`,
     )
     .join('\n');
@@ -436,8 +438,8 @@ ${buildIntricateSpirographGroups(1225, 180, 0.92, theme)}
     <!-- Primary Hero Spirograph Emblem -->
 ${buildIntricateSpirographGroups(220, 180, 0.56, theme)}
     <!-- Wordmark & Tagline -->
-    <text x="428" y="152" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', sans-serif" font-size="82" font-weight="800" letter-spacing="-3" fill="${titleColor}">Braid</text>
-    <text x="431" y="198" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', sans-serif" font-size="20" font-weight="500" fill="${subColor}">One local hub to search, hand off, and debate across every AI harness.</text>
+    <text x="428" y="136" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', sans-serif" font-size="82" font-weight="800" letter-spacing="-3" fill="${titleColor}">Braid</text>
+    <text x="431" y="182" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', sans-serif" font-size="20" font-weight="500" fill="${subColor}">One local hub to search, hand off, and debate across every AI harness.</text>
 ${pillMarkup}
   </g>
 </svg>

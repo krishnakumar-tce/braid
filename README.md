@@ -170,6 +170,7 @@ Add to `~/.codex/config.toml`, then quit (`⌘Q`) and reopen `ChatGPT.app`:
 [mcp_servers.braid]
 command = "<NODE_PATH>"
 args = ["<BRAID_REPO>/packages/mcp-shim/dist/cli.js", "--harness", "chatgpt"]
+cwd = "<BRAID_REPO>"
 enabled = true
 
 [mcp_servers.braid.env]

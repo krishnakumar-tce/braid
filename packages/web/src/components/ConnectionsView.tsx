@@ -238,7 +238,8 @@ export function ConnectionsView({ stats, onRescan, onCopy }: ConnectionsViewProp
       2,
     );
 
-  const codexToml = `[mcp_servers.braid]\ncommand = "${nodePath}"\nargs = ["${shimPath}", "--harness", "chatgpt"]\n\n[mcp_servers.braid.env]\nBRAID_HARNESS = "chatgpt"`;
+  const repoDir = shimPath.replace(/\/packages\/mcp-shim\/dist\/cli\.js$/, '');
+  const codexToml = `[mcp_servers.braid]\ncommand = "${nodePath}"\nargs = ["${shimPath}", "--harness", "chatgpt"]\ncwd = "${repoDir}"\nenabled = true\n\n[mcp_servers.braid.env]\nBRAID_HARNESS = "chatgpt"`;
 
   const grokBotSkill = `You have access to my local Braid cross-AI memory hub (which automatically indexes my conversations across ChatGPT, Codex, Claude, Cursor, Gemini, Antigravity, Grok Bot, and Claude Duet).\n\nWhen I ask about a past conversation, decision, or project from another AI tool:\n1. Inspect ${bridgeDir}/INDEX.md and relevant Markdown briefs under ${bridgeDir}/briefs/.\n2. Or run local search:\n   ${nodePath} ${cliPath} search "<query>"\n3. To pin a structured checkpoint back to Braid, write a Markdown file in ${bridgeDir}/checkpoints/ with frontmatter (harness: grok-bot, title: exact bot/thread name).`;
 
@@ -645,6 +646,9 @@ export function SettingsView({ theme, stats, onChangeTheme, onRescan }: Settings
             <span><strong>{stats.stats.totalThreads.toLocaleString()}</strong> threads</span>
             <span><strong>{stats.stats.totalTurns.toLocaleString()}</strong> turns</span>
             <span><strong>{stats.stats.totalCheckpoints}</strong> checkpoints</span>
+            {typeof stats.stats.totalRoutines === 'number' && (
+              <span><strong>{stats.stats.totalRoutines}</strong> routines</span>
+            )}
             <span><strong>{stats.stats.totalEdges}</strong> lineage links</span>
           </div>
         )}
