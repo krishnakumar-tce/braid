@@ -12,11 +12,13 @@ import {
   Copy,
   FileCode2,
   FolderGit2,
+  Link2,
   MoreHorizontal,
   Pause,
   Play,
   Plus,
   Radio,
+  Search,
   ShieldCheck,
   Square,
   Terminal,
@@ -31,6 +33,7 @@ import type {
   RelayDto,
   RelayStageDto,
   RelayStageRoleDto,
+  SearchHit,
 } from './types';
 import { formatDateTime, formatFullTimestamp } from './utils';
 
@@ -41,6 +44,20 @@ interface DraftStage {
   access: 'write' | 'read-only';
   runOnce: boolean;
   instructions: string;
+  threadId?: string | null;
+  threadTitle?: string | null;
+  threadHarness?: string | null;
+  resumeSession?: boolean;
+}
+
+interface PickableThread {
+  id: string;
+  title: string;
+  harness: string;
+  updatedAt: string;
+  turnCount: number;
+  hasCheckpoint: boolean;
+  projectPath: string | null;
 }
 
 const PRESET_TEMPLATES: Array<{ id: string; label: string; stages: DraftStage[] }> = [
@@ -194,6 +211,150 @@ export function RelaysView({
   const scrollRef = useRef<HTMLDivElement>(null);
   const prevTurnCountRef = useRef<number>(0);
 
+  // Thread picker modal state (works for both New Relay draft stages and active Relay stages)
+  const [pickerTarget, setPickerTarget] = useState<{
+    mode: 'draft' | 'active';
+    stageIndex: number;
+    stageName: string;
+    stageHarness: string;
+  } | null>(null);
+  const [pickerQuery, setPickerQuery] = useState('');
+  const [pickerScope, setPickerScope] = useState<'harness' | 'all'>('harness');
+  const [pickerThreads, setPickerThreads] = useState<PickableThread[]>([]);
+  const [pickerLoading, setPickerLoading] = useState(false);
+
+  const fetchPickerThreads = useCallback(
+    async (query: string, harnessFilter: string | null) => {
+      setPickerLoading(true);
+      try {
+        if (query.trim()) {
+          const params = new URLSearchParams({ q: query.trim(), limit: '25' });
+          if (harnessFilter) params.set('harness', harnessFilter);
+          const res = await fetch(`/api/search?${params.toString()}`);
+          if (res.ok) {
+            const data = (await res.json()) as { hits: SearchHit[] };
+            setPickerThreads(
+              data.hits.map((h) => ({
+                id: h.threadId,
+                title: h.title,
+                harness: h.harness,
+                updatedAt: h.updatedAt,
+                turnCount: h.turnCount,
+                hasCheckpoint: h.hasCheckpoint,
+                projectPath: h.projectPath,
+              })),
+            );
+          }
+        } else {
+          const params = new URLSearchParams({ limit: '25' });
+          if (harnessFilter) params.set('harness', harnessFilter);
+          const res = await fetch(`/api/threads?${params.toString()}`);
+          if (res.ok) {
+            const data = (await res.json()) as { threads: PickableThread[] };
+            setPickerThreads(
+              data.threads.map((t) => ({
+                id: t.id,
+                title: t.title,
+                harness: t.harness,
+                updatedAt: t.updatedAt,
+                turnCount: t.turnCount,
+                hasCheckpoint: t.hasCheckpoint,
+                projectPath: t.projectPath,
+              })),
+            );
+          }
+        }
+      } finally {
+        setPickerLoading(false);
+      }
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (!pickerTarget) return;
+    const harnessFilter = pickerScope === 'harness' ? pickerTarget.stageHarness : null;
+    const timer = setTimeout(() => {
+      void fetchPickerThreads(pickerQuery, harnessFilter);
+    }, pickerQuery ? 180 : 0);
+    return () => clearTimeout(timer);
+  }, [pickerTarget, pickerQuery, pickerScope, fetchPickerThreads]);
+
+  const openThreadPicker = (
+    mode: 'draft' | 'active',
+    stageIndex: number,
+    stageName: string,
+    stageHarness: string,
+  ) => {
+    setPickerQuery('');
+    setPickerScope('harness');
+    setPickerTarget({ mode, stageIndex, stageName, stageHarness });
+  };
+
+  const handleSelectPickedThread = async (thread: PickableThread) => {
+    if (!pickerTarget) return;
+    const canResume = thread.harness === pickerTarget.stageHarness;
+
+    if (pickerTarget.mode === 'draft') {
+      updateDraftStage(pickerTarget.stageIndex, {
+        threadId: thread.id,
+        threadTitle: thread.title,
+        threadHarness: thread.harness,
+        resumeSession: canResume,
+      });
+      if (!newRepoPath.trim() && thread.projectPath) {
+        setNewRepoPath(thread.projectPath);
+        showToast(`Linked "${thread.title}" & filled repo path`);
+      } else {
+        showToast(`Linked "${thread.title}" to ${pickerTarget.stageName}`);
+      }
+      setPickerTarget(null);
+      return;
+    }
+
+    if (detail) {
+      const nextStages = detail.relay.stages.map((s, idx) =>
+        idx === pickerTarget.stageIndex
+          ? {
+              ...s,
+              threadId: thread.id,
+              threadTitle: thread.title,
+              threadHarness: thread.harness,
+              resumeSession: canResume,
+            }
+          : s,
+      );
+      const res = await fetch(`/api/relays/${encodeURIComponent(detail.relay.slug)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ stages: nextStages }),
+      });
+      if (res.ok) {
+        showToast(`Linked "${thread.title}" to ${pickerTarget.stageName}`);
+        await Promise.all([fetchRelayDetail(detail.relay.slug), fetchRelays()]);
+      }
+    }
+    setPickerTarget(null);
+  };
+
+  const handleUpdateActiveStageLink = async (
+    stageIndex: number,
+    patch: Partial<Pick<RelayStageDto, 'threadId' | 'threadTitle' | 'threadHarness' | 'resumeSession'>>,
+  ) => {
+    if (!detail) return;
+    const nextStages = detail.relay.stages.map((s, idx) =>
+      idx === stageIndex ? { ...s, ...patch } : s,
+    );
+    const res = await fetch(`/api/relays/${encodeURIComponent(detail.relay.slug)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ stages: nextStages }),
+    });
+    if (res.ok) {
+      await Promise.all([fetchRelayDetail(detail.relay.slug), fetchRelays()]);
+    }
+  };
+
   const fetchRunners = useCallback(async () => {
     const res = await fetch('/api/runners');
     if (res.ok) {
@@ -323,6 +484,10 @@ export function RelaysView({
           access: s.access,
           runOnce: s.runOnce,
           instructions: s.instructions.trim(),
+          threadId: s.threadId ?? null,
+          threadTitle: s.threadTitle ?? null,
+          threadHarness: s.threadHarness ?? null,
+          resumeSession: s.resumeSession,
         })),
       }),
     });
@@ -598,78 +763,149 @@ export function RelaysView({
               </button>
             </div>
             {draftStages.map((stage, idx) => (
-              <div key={idx} className="relay-stage-row">
-                <span className="relay-stage-num">{idx + 1}</span>
-                <input
-                  className="modal-input relay-stage-name-input"
-                  value={stage.name}
-                  onChange={(e) => updateDraftStage(idx, { name: e.target.value })}
-                  placeholder="Stage name"
-                />
-                <select
-                  className="filter-select"
-                  value={stage.harness}
-                  onChange={(e) => updateDraftStage(idx, { harness: e.target.value })}
-                >
-                  {(runners.length > 0
-                    ? runners
-                    : [
-                        { id: 'claude-code', label: 'Claude (CLI)', available: true },
-                        { id: 'antigravity', label: 'Antigravity (CLI)', available: true },
-                        { id: 'codex', label: 'ChatGPT / Codex (CLI)', available: true },
-                        { id: 'cursor', label: 'Cursor (CLI)', available: true },
-                      ]
-                  ).map((r) => (
-                    <option key={r.id} value={r.id} disabled={!r.available}>
-                      {r.label}
-                      {!r.available ? ' (not installed)' : ''}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  className="filter-select"
-                  value={stage.role}
-                  onChange={(e) =>
-                    updateDraftStage(idx, { role: e.target.value as RelayStageRoleDto })
-                  }
-                >
-                  <option value="architect">Architect</option>
-                  <option value="builder">Builder</option>
-                  <option value="tester">Tester</option>
-                  <option value="reviewer">Reviewer (Sign-off)</option>
-                  <option value="custom">Custom</option>
-                </select>
-                <button
-                  type="button"
-                  className={`relay-access-pill ${stage.access === 'write' ? 'is-write' : 'is-ro'}`}
-                  onClick={() =>
-                    updateDraftStage(idx, {
-                      access: stage.access === 'write' ? 'read-only' : 'write',
-                    })
-                  }
-                  title="Toggle Write vs Read-only repo permissions"
-                >
-                  {stage.access === 'write' ? 'Write' : 'Read-only'}
-                </button>
-                <label className="auto-synth-check" title="Run this stage on Cycle 1 only (great for Architect)">
+              <div key={idx} className="relay-stage-block">
+                <div className="relay-stage-row">
+                  <span className="relay-stage-num">{idx + 1}</span>
                   <input
-                    type="checkbox"
-                    checked={stage.runOnce}
-                    onChange={(e) => updateDraftStage(idx, { runOnce: e.target.checked })}
+                    className="modal-input relay-stage-name-input"
+                    value={stage.name}
+                    onChange={(e) => updateDraftStage(idx, { name: e.target.value })}
+                    placeholder="Stage name"
                   />
-                  <span>Cycle 1 only</span>
-                </label>
-                {draftStages.length > 1 && (
+                  <select
+                    className="filter-select"
+                    value={stage.harness}
+                    onChange={(e) =>
+                      updateDraftStage(idx, {
+                        harness: e.target.value,
+                        resumeSession:
+                          stage.threadId && stage.threadHarness === e.target.value ? true : false,
+                      })
+                    }
+                  >
+                    {(runners.length > 0
+                      ? runners
+                      : [
+                          { id: 'claude-code', label: 'Claude (CLI)', available: true },
+                          { id: 'antigravity', label: 'Antigravity (CLI)', available: true },
+                          { id: 'codex', label: 'ChatGPT / Codex (CLI)', available: true },
+                          { id: 'cursor', label: 'Cursor (CLI)', available: true },
+                        ]
+                    ).map((r) => (
+                      <option key={r.id} value={r.id} disabled={!r.available}>
+                        {r.label}
+                        {!r.available ? ' (not installed)' : ''}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    className="filter-select"
+                    value={stage.role}
+                    onChange={(e) =>
+                      updateDraftStage(idx, { role: e.target.value as RelayStageRoleDto })
+                    }
+                  >
+                    <option value="architect">Architect</option>
+                    <option value="builder">Builder</option>
+                    <option value="tester">Tester</option>
+                    <option value="reviewer">Reviewer (Sign-off)</option>
+                    <option value="custom">Custom</option>
+                  </select>
                   <button
                     type="button"
-                    className="icon-btn"
-                    onClick={() => removeDraftStage(idx)}
-                    title="Remove stage"
-                    aria-label="Remove stage"
+                    className={`relay-access-pill ${stage.access === 'write' ? 'is-write' : 'is-ro'}`}
+                    onClick={() =>
+                      updateDraftStage(idx, {
+                        access: stage.access === 'write' ? 'read-only' : 'write',
+                      })
+                    }
+                    title="Toggle Write vs Read-only repo permissions"
                   >
-                    <X size={14} />
+                    {stage.access === 'write' ? 'Write' : 'Read-only'}
                   </button>
-                )}
+                  <label className="auto-synth-check" title="Run this stage on Cycle 1 only (great for Architect)">
+                    <input
+                      type="checkbox"
+                      checked={stage.runOnce}
+                      onChange={(e) => updateDraftStage(idx, { runOnce: e.target.checked })}
+                    />
+                    <span>Cycle 1 only</span>
+                  </label>
+                  {draftStages.length > 1 && (
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      onClick={() => removeDraftStage(idx)}
+                      title="Remove stage"
+                      aria-label="Remove stage"
+                    >
+                      <X size={14} />
+                    </button>
+                  )}
+                </div>
+
+                <div className="relay-stage-link-row">
+                  {stage.threadId ? (
+                    <div className="relay-linked-pill">
+                      <Link2 size={12} />
+                      <HarnessIcon harness={stage.threadHarness || stage.harness} size={13} />
+                      <span className="relay-linked-title" title={stage.threadTitle || stage.threadId}>
+                        {stage.threadTitle || stage.threadId}
+                      </span>
+                      {stage.threadHarness === stage.harness && (
+                        <button
+                          type="button"
+                          className={`relay-resume-chip ${stage.resumeSession !== false ? 'is-on' : ''}`}
+                          onClick={() =>
+                            updateDraftStage(idx, {
+                              resumeSession: stage.resumeSession === false,
+                            })
+                          }
+                          title={
+                            stage.resumeSession !== false
+                              ? 'Will resume this native CLI thread (with automatic fallback to context brief). Click to switch to Context-only.'
+                              : 'Context-only: injects this thread brief without modifying the original thread. Click to enable native Resume.'
+                          }
+                        >
+                          {stage.resumeSession !== false ? 'Resume' : 'Context only'}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="relay-linked-clear"
+                        onClick={() => openThreadPicker('draft', idx, stage.name, stage.harness)}
+                        title="Change linked thread"
+                      >
+                        Change
+                      </button>
+                      <button
+                        type="button"
+                        className="relay-linked-clear"
+                        onClick={() =>
+                          updateDraftStage(idx, {
+                            threadId: null,
+                            threadTitle: null,
+                            threadHarness: null,
+                            resumeSession: false,
+                          })
+                        }
+                        aria-label="Unlink thread"
+                        title="Unlink thread"
+                      >
+                        <X size={12} />
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      className="relay-link-btn"
+                      onClick={() => openThreadPicker('draft', idx, stage.name, stage.harness)}
+                    >
+                      <Link2 size={12} />
+                      <span>Link existing thread (optional)</span>
+                    </button>
+                  )}
+                </div>
               </div>
             ))}
           </div>
@@ -1044,6 +1280,66 @@ export function RelaysView({
                               </span>
                               {stage.runOnce && <span>· C1</span>}
                             </div>
+                            <div className="relay-pipe-thread">
+                              {stage.threadId ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    className="relay-pipe-thread-link"
+                                    onClick={() => onOpenSignoffThread(stage.threadId!)}
+                                    title={`Open linked thread: ${stage.threadTitle || stage.threadId}`}
+                                  >
+                                    <Link2 size={11} />
+                                    <span>{stage.threadTitle || stage.threadId}</span>
+                                  </button>
+                                  {!isRunning && stage.threadHarness === stage.harness && (
+                                    <button
+                                      type="button"
+                                      className={`relay-resume-chip ${stage.resumeSession !== false ? 'is-on' : ''}`}
+                                      onClick={() =>
+                                        void handleUpdateActiveStageLink(idx, {
+                                          resumeSession: stage.resumeSession === false,
+                                        })
+                                      }
+                                      title="Toggle Resume native session vs Context-only seed"
+                                    >
+                                      {stage.resumeSession !== false ? 'Resume' : 'Context'}
+                                    </button>
+                                  )}
+                                  {!isRunning && (
+                                    <button
+                                      type="button"
+                                      className="relay-linked-clear"
+                                      onClick={() =>
+                                        void handleUpdateActiveStageLink(idx, {
+                                          threadId: null,
+                                          threadTitle: null,
+                                          threadHarness: null,
+                                          resumeSession: false,
+                                        })
+                                      }
+                                      title="Unlink thread"
+                                      aria-label="Unlink thread"
+                                    >
+                                      <X size={11} />
+                                    </button>
+                                  )}
+                                </>
+                              ) : (
+                                !isRunning && (
+                                  <button
+                                    type="button"
+                                    className="relay-pipe-link-add"
+                                    onClick={() =>
+                                      openThreadPicker('active', idx, stage.name, stage.harness)
+                                    }
+                                  >
+                                    <Link2 size={11} />
+                                    <span>Link thread</span>
+                                  </button>
+                                )
+                              )}
+                            </div>
                           </div>
                         </React.Fragment>
                       );
@@ -1264,6 +1560,127 @@ export function RelaysView({
           )}
         </section>
       </div>
+
+      {/* Link Existing Thread Modal */}
+      {pickerTarget && (
+        <div
+          className="modal-backdrop"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setPickerTarget(null);
+          }}
+        >
+          <div className="modal-card relay-picker-modal" role="dialog" aria-label="Link existing thread">
+            <div className="modal-header">
+              <div>
+                <h2 className="modal-title">
+                  Link existing thread to {pickerTarget.stageName}
+                </h2>
+                <p className="modal-subtitle">
+                  Pick a conversation to resume natively (where supported) or inject as shared context across stages.
+                </p>
+              </div>
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => setPickerTarget(null)}
+                aria-label="Close"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="relay-picker-controls">
+              <div className="relay-picker-search">
+                <Search size={14} />
+                <input
+                  className="relay-picker-input"
+                  placeholder="Search threads by title, topic, or repo…"
+                  value={pickerQuery}
+                  onChange={(e) => setPickerQuery(e.target.value)}
+                  autoFocus
+                />
+                {pickerQuery && (
+                  <button
+                    type="button"
+                    className="relay-linked-clear"
+                    onClick={() => setPickerQuery('')}
+                    aria-label="Clear search"
+                  >
+                    <X size={13} />
+                  </button>
+                )}
+              </div>
+              <div className="relay-picker-scope">
+                <button
+                  type="button"
+                  className={`runner-chip ${pickerScope === 'harness' ? 'active' : ''}`}
+                  onClick={() => setPickerScope('harness')}
+                >
+                  <HarnessIcon harness={pickerTarget.stageHarness} size={13} />
+                  <span>{getHarnessMeta(pickerTarget.stageHarness).shortLabel} only</span>
+                </button>
+                <button
+                  type="button"
+                  className={`runner-chip ${pickerScope === 'all' ? 'active' : ''}`}
+                  onClick={() => setPickerScope('all')}
+                >
+                  All apps
+                </button>
+              </div>
+            </div>
+
+            <div className="relay-picker-list">
+              {pickerLoading ? (
+                <div className="relay-picker-empty">Searching threads…</div>
+              ) : pickerThreads.length === 0 ? (
+                <div className="relay-picker-empty">
+                  No matching threads found. Try switching to <strong>All apps</strong> or clearing the search.
+                </div>
+              ) : (
+                pickerThreads.map((t) => {
+                  const isSameHarness = t.harness === pickerTarget.stageHarness;
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      className="relay-picker-item"
+                      onClick={() => void handleSelectPickedThread(t)}
+                    >
+                      <HarnessIcon harness={t.harness} size={18} />
+                      <div className="relay-picker-item-body">
+                        <div className="relay-picker-item-title">{t.title}</div>
+                        <div className="relay-picker-item-meta">
+                          <span>{getHarnessMeta(t.harness).label}</span>
+                          <span>·</span>
+                          <span>{t.turnCount} turns</span>
+                          {t.projectPath && (
+                            <>
+                              <span>·</span>
+                              <span className="relay-picker-repo">{repoBasename(t.projectPath)}</span>
+                            </>
+                          )}
+                          <span>·</span>
+                          <span>{formatDateTime(t.updatedAt)}</span>
+                        </div>
+                      </div>
+                      <span
+                        className={`relay-resume-chip ${isSameHarness ? 'is-on' : ''}`}
+                        title={
+                          isSameHarness
+                            ? 'Same harness — supports native CLI resume with context fallback'
+                            : 'Cross-harness — injects Braid handoff brief into this stage'
+                        }
+                      >
+                        {isSameHarness ? 'Resume' : 'Context'}
+                      </span>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

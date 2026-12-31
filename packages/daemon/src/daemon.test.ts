@@ -704,4 +704,147 @@ Also showcase live multi-harness debates so users see two AIs refining an idea s
       await daemon.stop();
     }
   });
+
+  it('links two existing harness threads into a Relay with native session resume, peer context injection, and graph lineage', async () => {
+    const tmp = makeTempDir();
+    const homeDir = path.join(tmp, '.braid');
+    const bridgeDir = path.join(tmp, 'bridge');
+    const importsDir = path.join(tmp, 'imports');
+    const repoDir = path.join(tmp, 'linked-repo');
+    fs.mkdirSync(homeDir, { recursive: true });
+    fs.mkdirSync(repoDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(homeDir, 'config.json'),
+      JSON.stringify({ bridgeDir, importsDir, enabledAdapters: ['gemini-bridge'] }),
+    );
+
+    const execLog: Array<{ stageId: string; resumeSessionId: string | null | undefined; prompt: string }> = [];
+
+    const daemon = new BraidDaemon({
+      homeDir,
+      port: 0,
+      embedderKind: 'hash',
+      runnerDetector: () => [
+        { id: 'claude-code', label: 'Claude (CLI)', available: true, binaryPath: '/mock/claude', installHint: '' },
+        { id: 'antigravity', label: 'Antigravity (CLI)', available: true, binaryPath: '/mock/agy', installHint: '' },
+      ],
+      relayExecutor: async ({ stage, prompt, resumeSessionId }) => {
+        execLog.push({ stageId: stage.id, resumeSessionId, prompt });
+        if (stage.role === 'builder') {
+          return 'Continued existing Claude Code thread and implemented caching.\nVERDICT: DONE';
+        }
+        return 'Reviewed against existing Antigravity architecture thread.\nVERDICT: APPROVED';
+      },
+    });
+
+    const { port } = await daemon.start({ scanOnStart: false, enableWatchers: false });
+    const baseUrl = `http://127.0.0.1:${port}`;
+    const authHeaders = {
+      Authorization: `Bearer ${daemon.token}`,
+      'Content-Type': 'application/json',
+    };
+
+    try {
+      // Seed 2 existing conversations across Claude Code & Antigravity
+      const claudeThread = await daemon.store.upsertThreadWithTurns({
+        harness: 'claude-code',
+        externalId: 'claude-sess-xyz-123',
+        sourceKind: 'watcher',
+        title: 'Redis Cache Implementation',
+        projectPath: repoDir,
+        turns: [
+          { turnIndex: 0, role: 'user', content: 'Let us add Redis TTL caching to the pricing service.' },
+          { turnIndex: 1, role: 'assistant', content: 'Added Redis client wrapper with 60s TTL.' },
+        ],
+      });
+
+      const agyThread = await daemon.store.upsertThreadWithTurns({
+        harness: 'antigravity',
+        externalId: 'agy-conv-abc-999',
+        sourceKind: 'watcher',
+        title: 'Pricing Service Security & Review Notes',
+        projectPath: repoDir,
+        turns: [
+          { turnIndex: 0, role: 'user', content: 'Review pricing cache key isolation per merchant.' },
+          { turnIndex: 1, role: 'assistant', content: 'Must namespace every Redis key by shopDomain to prevent cross-tenant leaks.' },
+        ],
+      });
+
+      // Create a Relay binding Stage 1 -> existing Claude Code thread, Stage 2 -> existing Antigravity thread
+      const createRes = await fetch(`${baseUrl}/api/relays`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          title: 'Pricing Cache Production Review',
+          objective: 'Ensure tenant-isolated Redis caching passes review.',
+          repoPath: repoDir,
+          maxCycles: 2,
+          stages: [
+            {
+              id: 'build',
+              name: 'Builder',
+              harness: 'claude-code',
+              role: 'builder',
+              access: 'write',
+              threadId: claudeThread.id,
+              resumeSession: true,
+            },
+            {
+              id: 'review',
+              name: 'PR Reviewer',
+              harness: 'antigravity',
+              role: 'reviewer',
+              access: 'read-only',
+              threadId: agyThread.id,
+              resumeSession: true,
+            },
+          ],
+        }),
+      });
+      expect(createRes.status).toBe(200);
+      const created = (await createRes.json()) as {
+        relay: { slug: string; stages: Array<{ threadId?: string; threadTitle?: string; resumeSession?: boolean }> };
+      };
+      expect(created.relay.stages[0].threadId).toBe(claudeThread.id);
+      expect(created.relay.stages[0].threadTitle).toBe('Redis Cache Implementation');
+      expect(created.relay.stages[1].threadId).toBe(agyThread.id);
+      expect(created.relay.stages[1].threadTitle).toBe('Pricing Service Security & Review Notes');
+
+      // Automatic collaborates_with lineage edge between the two existing threads!
+      const lineage = daemon.store.getLineage(claudeThread.id);
+      expect(
+        lineage.some(
+          (item) => item.thread.id === agyThread.id && item.edge.relation === 'collaborates_with',
+        ),
+      ).toBe(true);
+
+      // Run the Relay
+      const { promise } = daemon.relays.startRelay(created.relay.slug);
+      await promise;
+
+      expect(execLog).toHaveLength(2);
+      // Stage 1 natively resumed Claude Code session AND received Antigravity's peer thread context!
+      expect(execLog[0].resumeSessionId).toBe('claude-sess-xyz-123');
+      expect(execLog[0].prompt).toContain('Pricing Service Security & Review Notes');
+      expect(execLog[0].prompt).toContain('shopDomain');
+
+      // Stage 2 natively resumed Antigravity session AND received Claude Code's peer thread context!
+      expect(execLog[1].resumeSessionId).toBe('agy-conv-abc-999');
+      expect(execLog[1].prompt).toContain('Redis Cache Implementation');
+      expect(execLog[1].prompt).toContain('60s TTL');
+
+      // Final Sign-off Checkpoint is linked back to BOTH existing threads!
+      const finalRelay = daemon.store.getRelay(created.relay.slug);
+      expect(finalRelay?.status).toBe('approved');
+      expect(finalRelay?.signoffThreadId).toBeTruthy();
+      const postLineage = daemon.store.getLineage(agyThread.id);
+      expect(
+        postLineage.some(
+          (item) => item.thread.id === finalRelay?.signoffThreadId && item.edge.relation === 'continued_in',
+        ),
+      ).toBe(true);
+    } finally {
+      await daemon.stop();
+    }
+  });
 });

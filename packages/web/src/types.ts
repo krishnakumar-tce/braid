@@ -256,6 +256,10 @@ export interface RelayStageDto {
   access: 'write' | 'read-only';
   runOnce?: boolean;
   instructions?: string;
+  threadId?: string | null;
+  threadTitle?: string | null;
+  threadHarness?: string | null;
+  resumeSession?: boolean;
 }
 
 export interface RelayRunStateDto {

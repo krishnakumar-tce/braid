@@ -440,6 +440,19 @@ export interface RelayStageConfig {
   access: RelayAccessMode;
   runOnce?: boolean;
   instructions?: string;
+  /** Optional existing Braid thread (`t_...`) bound to this stage. */
+  threadId?: string | null;
+  /** Resolved display title of the linked thread. */
+  threadTitle?: string | null;
+  /** Resolved harness of the linked thread. */
+  threadHarness?: string | null;
+  /**
+   * When true (default for same-harness CLI threads), Braid attempts native CLI
+   * session resume (`--resume <externalId>`) and gracefully falls back to
+   * injecting the linked thread's Braid handoff context if unavailable.
+   * When false, Braid never appends to the original thread (context seed only).
+   */
+  resumeSession?: boolean;
 }
 
 export interface RelayRecord {

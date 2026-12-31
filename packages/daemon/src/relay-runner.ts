@@ -36,6 +36,15 @@ export interface RelayStageExecParams {
   access: RelayAccessMode;
   runner: CliRunnerInfo;
   signal: AbortSignal;
+  /** Native CLI session / conversation ID to resume when linked to an existing thread. */
+  resumeSessionId?: string | null;
+}
+
+class ResumeSessionUnavailableError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ResumeSessionUnavailableError';
+  }
 }
 
 export type RelayStageExecutor = (params: RelayStageExecParams) => Promise<string>;
@@ -212,6 +221,7 @@ export const defaultRelayStageExecutor: RelayStageExecutor = async ({
   access,
   runner,
   signal,
+  resumeSessionId,
 }) => {
   if (!runner.binaryPath) {
     throw new Error(`CLI binary for ${stage.harness} is not installed.`);
@@ -225,11 +235,17 @@ export const defaultRelayStageExecutor: RelayStageExecutor = async ({
   delete cleanEnv.CLAUDE_CODE_ENTRYPOINT;
 
   const isWrite = access === 'write';
+  const resumeId = resumeSessionId?.trim() || null;
 
   if (runner.id === 'claude-code') {
-    const args = isWrite
-      ? ['-p', '--output-format', 'text', '--permission-mode', 'acceptEdits']
-      : ['-p', '--output-format', 'text', '--permission-mode', 'plan'];
+    const args = [
+      ...(resumeId ? ['--resume', resumeId] : []),
+      '-p',
+      '--output-format',
+      'text',
+      '--permission-mode',
+      isWrite ? 'acceptEdits' : 'plan',
+    ];
     const res = await spawnCommand(runner.binaryPath, args, prompt, { cwd, env: cleanEnv, signal });
     const out = res.stdout.trim();
     const errOut = res.stderr.trim();
@@ -238,6 +254,9 @@ export const defaultRelayStageExecutor: RelayStageExecutor = async ({
       if (/authenticate|oauth|login|expired/i.test(msg)) {
         throw new Error(`${msg} (Run "claude auth login" in Terminal.)`);
       }
+      if (resumeId) {
+        throw new ResumeSessionUnavailableError(msg);
+      }
       throw new Error(msg);
     }
     return out || errOut || '(Claude completed with no text output.)';
@@ -245,18 +264,25 @@ export const defaultRelayStageExecutor: RelayStageExecutor = async ({
 
   if (runner.id === 'antigravity') {
     const mode = isWrite ? 'accept-edits' : 'plan';
-    const res = await spawnCommand(
-      runner.binaryPath,
-      ['-p', prompt, '--output-format', 'text', '--mode', mode],
-      '',
-      { cwd, env: cleanEnv, signal },
-    );
+    const args = [
+      ...(resumeId ? ['--resume', resumeId] : []),
+      '-p',
+      prompt,
+      '--output-format',
+      'text',
+      '--mode',
+      mode,
+    ];
+    const res = await spawnCommand(runner.binaryPath, args, '', { cwd, env: cleanEnv, signal });
     const out = res.stdout.trim();
     const errOut = res.stderr.trim();
     if (res.code !== 0) {
       const msg = errOut || out || `agy exited with code ${res.code}`;
       if (/auth|login|sign.?in|credential|oauth|unauthorized/i.test(msg)) {
         throw new Error(`${msg} (Run "agy" in Terminal once to sign in.)`);
+      }
+      if (resumeId) {
+        throw new ResumeSessionUnavailableError(msg);
       }
       throw new Error(msg);
     }
@@ -267,39 +293,58 @@ export const defaultRelayStageExecutor: RelayStageExecutor = async ({
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'braid-relay-codex-'));
     const outFile = path.join(tmpDir, 'last-message.txt');
     try {
-      const args = isWrite
+      const args = resumeId
         ? [
             'exec',
             '--sandbox',
-            'workspace-write',
-            '--approve-for-me',
-            '-C',
-            cwd,
-            '--skip-git-repo-check',
+            isWrite ? 'workspace-write' : 'read-only',
+            ...(isWrite ? ['--approve-for-me'] : []),
             '--color',
             'never',
+            'resume',
+            resumeId,
+            '--skip-git-repo-check',
             '-o',
             outFile,
             '-',
           ]
-        : [
-            'exec',
-            '--sandbox',
-            'read-only',
-            '-C',
-            cwd,
-            '--skip-git-repo-check',
-            '--color',
-            'never',
-            '-o',
-            outFile,
-            '-',
-          ];
+        : isWrite
+          ? [
+              'exec',
+              '--sandbox',
+              'workspace-write',
+              '--approve-for-me',
+              '-C',
+              cwd,
+              '--skip-git-repo-check',
+              '--color',
+              'never',
+              '-o',
+              outFile,
+              '-',
+            ]
+          : [
+              'exec',
+              '--sandbox',
+              'read-only',
+              '-C',
+              cwd,
+              '--skip-git-repo-check',
+              '--color',
+              'never',
+              '-o',
+              outFile,
+              '-',
+            ];
       const res = await spawnCommand(runner.binaryPath, args, prompt, { cwd, env: cleanEnv, signal });
       const fromFile = fs.existsSync(outFile) ? fs.readFileSync(outFile, 'utf8').trim() : '';
       const output = fromFile || res.stdout.trim();
       if (res.code !== 0) {
-        throw new Error(res.stderr.trim() || output || `codex exited with code ${res.code}`);
+        const msg = res.stderr.trim() || output || `codex exited with code ${res.code}`;
+        if (resumeId && !/auth|login|api.?key|unauthorized/i.test(msg)) {
+          throw new ResumeSessionUnavailableError(msg);
+        }
+        throw new Error(msg);
       }
       return output || '(Codex completed with no text output.)';
     } finally {
@@ -309,8 +354,21 @@ export const defaultRelayStageExecutor: RelayStageExecutor = async ({
 
   if (runner.id === 'cursor') {
     const args = isWrite
-      ? ['-p', '--trust', '-f', '--output-format', 'text', '--sandbox', 'enabled', '--workspace', cwd, prompt]
+      ? [
+          ...(resumeId ? ['--resume', resumeId] : []),
+          '-p',
+          '--trust',
+          '-f',
+          '--output-format',
+          'text',
+          '--sandbox',
+          'enabled',
+          '--workspace',
+          cwd,
+          prompt,
+        ]
       : [
+          ...(resumeId ? ['--resume', resumeId] : []),
           '-p',
           '--trust',
           '--mode',
@@ -330,6 +388,9 @@ export const defaultRelayStageExecutor: RelayStageExecutor = async ({
       const msg = errOut || out || `cursor-agent exited with code ${res.code}`;
       if (/auth|login|token|api.?key|unauthorized/i.test(msg)) {
         throw new Error(`${msg} (Run "cursor-agent login" in Terminal.)`);
+      }
+      if (resumeId) {
+        throw new ResumeSessionUnavailableError(msg);
       }
       throw new Error(msg);
     }
@@ -384,15 +445,60 @@ function formatRecentRelayHistory(turns: RelayTurnRecord[]): string {
     .join('\n\n---\n\n');
 }
 
+function formatLinkedThreadBrief(store: BraidStore, threadId: string, label: string): string | null {
+  try {
+    const handoff = store.getHandoff(threadId, { maxTokens: 1200, includeLineage: false });
+    if (!handoff) return null;
+    const lines: string[] = [
+      `### ${label}: "${handoff.title}" (${handoff.harness}, ${handoff.braidUri}, ${handoff.totalTurns} turns)`,
+    ];
+    if (handoff.mode === 'checkpoint' && handoff.checkpoint) {
+      const cp = handoff.checkpoint;
+      if (cp.goal) lines.push(`**Goal:** ${cp.goal}`);
+      if (cp.decisions.length > 0) {
+        lines.push(`**Decisions:**\n${cp.decisions.map((d) => `- ${d}`).join('\n')}`);
+      }
+      if (cp.openQuestions.length > 0) {
+        lines.push(`**Open Questions:**\n${cp.openQuestions.map((q) => `- ${q}`).join('\n')}`);
+      }
+      if (cp.nextStep) lines.push(`**Next Step:** ${cp.nextStep}`);
+      if (cp.bodyMarkdown.trim()) {
+        lines.push(
+          cp.bodyMarkdown.length > 1400
+            ? `${cp.bodyMarkdown.slice(0, 1400)}\n...(truncated — use Braid MCP get_turns/search_in_thread on ${handoff.braidUri} if needed)`
+            : cp.bodyMarkdown,
+        );
+      }
+    } else if (handoff.turns && handoff.turns.length > 0) {
+      const formattedTurns = handoff.turns
+        .slice(-6)
+        .map((t) => {
+          const text = t.content.length > 600 ? `${t.content.slice(0, 600)}…` : t.content;
+          return `[Turn #${t.turnIndex} · ${t.role}]: ${text}`;
+        })
+        .join('\n\n');
+      lines.push(formattedTurns);
+      if (handoff.totalTurns > 6) {
+        lines.push(`*(Showing latest turns; use Braid MCP \`search_in_thread\` / \`get_turns\` on ${handoff.braidUri} for deeper history.)*`);
+      }
+    }
+    return lines.join('\n');
+  } catch {
+    return null;
+  }
+}
+
 function buildStagePrompt(params: {
+  store: BraidStore;
   relay: RelayRecord;
   stage: RelayStageConfig;
   cycle: number;
   turns: RelayTurnRecord[];
   git: GitSnapshot;
   latestVerify: RelayTurnRecord | null;
+  resumingOwnSession: boolean;
 }): string {
-  const { relay, stage, cycle, turns, git, latestVerify } = params;
+  const { store, relay, stage, cycle, turns, git, latestVerify, resumingOwnSession } = params;
   const parts: string[] = [
     `You are executing Stage ${stage.order + 1} ("${stage.name}", role: ${stage.role}, access: ${stage.access}) in Braid Relay "${relay.title}" (${relay.relayUri}).`,
     `Cycle: ${cycle} of ${relay.maxCycles}\nRepository: ${relay.repoPath}`,
@@ -401,6 +507,37 @@ function buildStagePrompt(params: {
 
   if (stage.instructions?.trim()) {
     parts.push(`## Stage-Specific Instructions\n${stage.instructions.trim()}`);
+  }
+
+  // Own linked thread context (either note that we resumed natively OR inject full Braid handoff seed)
+  if (stage.threadId) {
+    if (resumingOwnSession) {
+      parts.push(
+        `## Your Linked Conversation\nYou are continuing your existing conversation "${stage.threadTitle || stage.threadId}" (braid://${stage.threadId}) as Stage ${stage.order + 1} ("${stage.name}"). Retain all prior decisions and code context from this conversation while collaborating with the other linked harness(es) below.`,
+      );
+    } else {
+      const ownBrief = formatLinkedThreadBrief(store, stage.threadId, `Your Linked Thread (${stage.name})`);
+      if (ownBrief) {
+        parts.push(`## Your Linked Thread Context\n${ownBrief}`);
+      }
+    }
+  }
+
+  // Peer stages' linked threads so both harnesses immediately see each other's existing conversation!
+  const peerBriefs: string[] = [];
+  const seenPeerIds = new Set<string>(stage.threadId ? [stage.threadId] : []);
+  for (const peerStage of relay.stages) {
+    if (peerStage.id === stage.id || !peerStage.threadId || seenPeerIds.has(peerStage.threadId)) continue;
+    seenPeerIds.add(peerStage.threadId);
+    const brief = formatLinkedThreadBrief(
+      store,
+      peerStage.threadId,
+      `Peer Stage "${peerStage.name}" (${peerStage.harness})`,
+    );
+    if (brief) peerBriefs.push(brief);
+  }
+  if (peerBriefs.length > 0) {
+    parts.push(`## Linked Peer Harness Context\n${peerBriefs.join('\n\n---\n\n')}`);
   }
 
   parts.push(`## Recent Relay Handoff History (including any human barge-in steering)\n${formatRecentRelayHistory(turns)}`);
@@ -642,6 +779,7 @@ export class RelayManager {
    */
   onCheckpointCreated(checkpoint: CheckpointRecord, thread: ThreadRecord): string[] {
     const matching = this.store.findListeningRelaysForCheckpoint({
+      threadId: thread.id,
       projectPath: thread.projectPath,
       tags: thread.tags,
       workspace: thread.workspace,
@@ -675,8 +813,12 @@ export class RelayManager {
         filesChanged: git.filesChanged,
       });
 
-      // Pick the stage right after the checkpoint's harness (e.g. Claude Code -> Antigravity Reviewer)
-      const matchingStageIdx = relay.stages.findIndex((s) => s.harness === thread.harness);
+      // Prefer exact linked-thread match first, then harness match (e.g. Claude Code -> Antigravity Reviewer)
+      const byLinkedThreadIdx = relay.stages.findIndex((s) => s.threadId === thread.id);
+      const matchingStageIdx =
+        byLinkedThreadIdx >= 0
+          ? byLinkedThreadIdx
+          : relay.stages.findIndex((s) => s.harness === thread.harness);
       const nextStageIdx =
         matchingStageIdx >= 0
           ? (matchingStageIdx + 1) % relay.stages.length
@@ -754,25 +896,68 @@ export class RelayManager {
           const latestVerify =
             [...currentDetail.turns].reverse().find((t) => t.kind === 'verify') ?? null;
 
-          const prompt = buildStagePrompt({
+          // Resolve native CLI resume session ID if this stage is linked to a matching-harness thread
+          const linkedThread = stage.threadId ? this.store.getThread(stage.threadId) : null;
+          const nativeResumeId =
+            linkedThread &&
+            stage.resumeSession !== false &&
+            linkedThread.harness === stage.harness &&
+            linkedThread.externalId
+              ? linkedThread.externalId
+              : null;
+
+          let prompt = buildStagePrompt({
+            store: this.store,
             relay,
             stage,
             cycle,
             turns: currentDetail.turns,
             git: preGit,
             latestVerify,
+            resumingOwnSession: Boolean(nativeResumeId),
           });
 
           const t0 = Date.now();
-          const reply = await this.executor({
-            relay,
-            stage,
-            prompt,
-            cwd: relay.repoPath,
-            access: stage.access,
-            runner,
-            signal: controller.signal,
-          });
+          let reply: string;
+          try {
+            reply = await this.executor({
+              relay,
+              stage,
+              prompt,
+              cwd: relay.repoPath,
+              access: stage.access,
+              runner,
+              signal: controller.signal,
+              resumeSessionId: nativeResumeId,
+            });
+          } catch (execErr) {
+            if (nativeResumeId && execErr instanceof ResumeSessionUnavailableError && !controller.signal.aborted) {
+              // Graceful fallback: CLI couldn't resume this desktop/archived session ID directly,
+              // so retry fresh with the linked thread's full Braid handoff brief injected!
+              prompt = buildStagePrompt({
+                store: this.store,
+                relay,
+                stage,
+                cycle,
+                turns: currentDetail.turns,
+                git: preGit,
+                latestVerify,
+                resumingOwnSession: false,
+              });
+              reply = await this.executor({
+                relay,
+                stage,
+                prompt,
+                cwd: relay.repoPath,
+                access: stage.access,
+                runner,
+                signal: controller.signal,
+                resumeSessionId: null,
+              });
+            } else {
+              throw execErr;
+            }
+          }
           const durationMs = Date.now() - t0;
 
           if (controller.signal.aborted) return;

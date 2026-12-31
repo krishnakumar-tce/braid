@@ -2553,7 +2553,7 @@ export class BraidStore {
       repoPath: row.repo_path,
       verifyCommand: row.verify_command ?? '',
       workspace: row.workspace,
-      stages: safeJsonParse<RelayStageConfig[]>(row.stages_json, []),
+      stages: this.hydrateRelayStages(safeJsonParse<RelayStageConfig[]>(row.stages_json, [])),
       maxCycles: row.max_cycles,
       currentCycle: row.current_cycle,
       currentStageIndex: row.current_stage_index,
@@ -2607,6 +2607,67 @@ export class BraidStore {
     };
   }
 
+  private hydrateRelayStages(stages: RelayStageConfig[]): RelayStageConfig[] {
+    return stages.map((s) => {
+      if (!s.threadId) return s;
+      const t = this.getThread(s.threadId);
+      if (!t) return s;
+      return {
+        ...s,
+        threadId: t.id,
+        threadTitle: t.title,
+        threadHarness: t.harness,
+      };
+    });
+  }
+
+  private normalizeRelayStages(
+    stages: Array<Omit<RelayStageConfig, 'id' | 'order'> & { id?: string; order?: number }>,
+  ): RelayStageConfig[] {
+    return stages.map((s, idx) => {
+      const harness = s.harness.trim();
+      const rawThreadId = s.threadId ? normalizeThreadId(s.threadId) : null;
+      const linked = rawThreadId ? this.getThread(rawThreadId) : null;
+      const canResume = Boolean(linked && linked.externalId && linked.harness === harness);
+      return {
+        id: s.id?.trim() || `st_${idx + 1}`,
+        order: idx,
+        name: s.name?.trim() || `Stage ${idx + 1}`,
+        harness,
+        role: s.role,
+        access: s.access ?? (s.role === 'reviewer' || s.role === 'architect' ? 'read-only' : 'write'),
+        runOnce: Boolean(s.runOnce),
+        instructions: s.instructions?.trim() || '',
+        threadId: linked ? linked.id : rawThreadId,
+        threadTitle: linked ? linked.title : (s.threadTitle ?? null),
+        threadHarness: linked ? linked.harness : (s.threadHarness ?? null),
+        resumeSession:
+          s.resumeSession !== undefined ? Boolean(s.resumeSession) : canResume,
+      };
+    });
+  }
+
+  private syncRelayLineageEdges(relayTitle: string, stages: RelayStageConfig[]): void {
+    const linkedIds = Array.from(
+      new Set(stages.map((s) => s.threadId).filter((id): id is string => Boolean(id))),
+    );
+    if (linkedIds.length < 2) return;
+    for (let i = 0; i < linkedIds.length; i += 1) {
+      for (let j = i + 1; j < linkedIds.length; j += 1) {
+        try {
+          this.linkThreads(
+            linkedIds[i],
+            linkedIds[j],
+            'collaborates_with',
+            `Linked in Braid Relay: ${relayTitle}`,
+          );
+        } catch {
+          // Ignore if a thread was deleted or already linked
+        }
+      }
+    }
+  }
+
   createRelay(input: CreateRelayInput): RelayRecord {
     const title = input.title.trim();
     const objective = input.objective.trim() || title;
@@ -2625,16 +2686,7 @@ export class BraidStore {
       suffix += 1;
     }
 
-    const normalizedStages: RelayStageConfig[] = input.stages.map((s, idx) => ({
-      id: s.id?.trim() || `st_${idx + 1}`,
-      order: idx,
-      name: s.name?.trim() || `Stage ${idx + 1}`,
-      harness: s.harness.trim(),
-      role: s.role,
-      access: s.access ?? (s.role === 'reviewer' || s.role === 'architect' ? 'read-only' : 'write'),
-      runOnce: Boolean(s.runOnce),
-      instructions: s.instructions?.trim() || '',
-    }));
+    const normalizedStages = this.normalizeRelayStages(input.stages);
 
     const id = `rl_${ulid()}`;
     const now = new Date().toISOString();
@@ -2666,6 +2718,7 @@ export class BraidStore {
         now,
       );
 
+    this.syncRelayLineageEdges(title, normalizedStages);
     return this.getRelay(id)!;
   }
 
@@ -2802,7 +2855,7 @@ export class BraidStore {
 
     const now = new Date().toISOString();
     const nextStages = patch.stages
-      ? patch.stages.map((s, idx) => ({ ...s, id: s.id || `st_${idx + 1}`, order: idx }))
+      ? this.normalizeRelayStages(patch.stages)
       : existing.stages;
     const nextMaxCycles =
       patch.maxCycles !== undefined
@@ -2846,6 +2899,9 @@ export class BraidStore {
         existing.id,
       );
 
+    if (patch.stages) {
+      this.syncRelayLineageEdges(patch.title?.trim() || existing.title, nextStages);
+    }
     return this.getRelay(existing.id)!;
   }
 
@@ -2921,6 +2977,7 @@ export class BraidStore {
   }
 
   findListeningRelaysForCheckpoint(criteria: {
+    threadId?: string | null;
     projectPath?: string | null;
     tags?: string[];
     workspace?: string;
@@ -2928,10 +2985,12 @@ export class BraidStore {
     const all = this.listRelays({ limit: 50 }).filter(
       (r) => r.listenForCheckpoints && r.status !== 'approved' && r.status !== 'running',
     );
+    const normThreadId = criteria.threadId ? normalizeThreadId(criteria.threadId) : null;
     const normProject = criteria.projectPath ? path.resolve(criteria.projectPath) : null;
     const tagSet = new Set((criteria.tags ?? []).map((t) => t.toLowerCase()));
 
     return all.filter((r) => {
+      if (normThreadId && r.stages.some((s) => s.threadId === normThreadId)) return true;
       if (tagSet.has(`relay:${r.slug}`) || tagSet.has(r.slug)) return true;
       if (normProject && r.repoPath) {
         const normRepo = path.resolve(r.repoPath);
@@ -3008,6 +3067,23 @@ export class BraidStore {
     const updatedRelay = this.updateRelay(detail.relay.id, {
       signoffThreadId: cpResult.thread.id,
     });
+
+    // Link all existing stage threads to the final sign-off checkpoint for full graph lineage
+    for (const s of detail.relay.stages) {
+      if (s.threadId && s.threadId !== cpResult.thread.id) {
+        try {
+          this.linkThreads(
+            s.threadId,
+            cpResult.thread.id,
+            'continued_in',
+            `Signed off via Braid Relay: ${detail.relay.title}`,
+          );
+        } catch {
+          // ignore missing thread
+        }
+      }
+    }
+
     return { relay: updatedRelay, ...cpResult };
   }
 
