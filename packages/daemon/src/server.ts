@@ -12,7 +12,12 @@ import {
   type BraidConfig,
   type BraidPaths,
   type CheckpointInput,
+  type CreateRelayInput,
   type EdgeRelation,
+  type RelayStageConfig,
+  type RelayStatus,
+  type RelayTurnKind,
+  type RelayVerdict,
   type RoomPostKind,
   type RoomStatus,
   type ThreadKind,
@@ -23,6 +28,11 @@ import { Hono } from 'hono';
 import { createAuthMiddleware, loadOrCreateDaemonToken } from './auth.js';
 import { DebateManager, type CliRunnerInfo, type DebateExecutor } from './debate-runner.js';
 import { executeOpenAction } from './launcher.js';
+import {
+  RelayManager,
+  type RelayStageExecutor,
+  type RelayVerifyExecutor,
+} from './relay-runner.js';
 import { IngestionService } from './watcher.js';
 
 const MIME_TYPES: Record<string, string> = {
@@ -45,6 +55,8 @@ export interface BraidDaemonOptions {
   enableWatchers?: boolean;
   publicDir?: string;
   debateExecutor?: DebateExecutor;
+  relayExecutor?: RelayStageExecutor;
+  relayVerifyExecutor?: RelayVerifyExecutor;
   runnerDetector?: () => CliRunnerInfo[];
 }
 
@@ -55,6 +67,7 @@ export class BraidDaemon {
   readonly store: BraidStore;
   readonly ingestion: IngestionService;
   readonly debate: DebateManager;
+  readonly relays: RelayManager;
   readonly app: Hono;
   private server: ServerType | null = null;
   private readonly publicDir: string;
@@ -86,8 +99,15 @@ export class BraidDaemon {
       defaultRedactSecrets: this.config.redactSecrets,
     });
 
+    this.relays = new RelayManager(this.store, {
+      executor: options.relayExecutor,
+      verifyExecutor: options.relayVerifyExecutor,
+      runnerDetector: options.runnerDetector,
+    });
     const adapters = createAdapters(this.config);
-    this.ingestion = new IngestionService(this.store, adapters, this.paths);
+    this.ingestion = new IngestionService(this.store, adapters, this.paths, (cp, thread) => {
+      this.relays.onCheckpointCreated(cp, thread);
+    });
     this.debate = new DebateManager(this.store, {
       executor: options.debateExecutor,
       runnerDetector: options.runnerDetector,
@@ -354,11 +374,14 @@ export class BraidDaemon {
         metadata: body.metadata,
       });
 
+      const triggeredRelays = this.relays.onCheckpointCreated(res.checkpoint, res.thread);
+
       return c.json({
         threadId: res.thread.id,
         checkpointId: res.checkpoint.id,
         braidUri: toBraidUri(res.thread.id),
         bridgePath: res.bridgePath,
+        triggeredRelays,
       });
     });
 
@@ -534,6 +557,173 @@ export class BraidDaemon {
       }
     });
 
+    // -------------------------------------------------------------------------
+    // Autonomous Cross-Harness Relays API (Design → Build → Test → Review)
+    // -------------------------------------------------------------------------
+
+    app.get('/api/relays', (c) => {
+      const workspace = c.req.query('workspace') || undefined;
+      const status = (c.req.query('status') as RelayStatus | undefined) || undefined;
+      const limit = Number(c.req.query('limit') ?? 50);
+      const relays = this.store.listRelays({
+        workspace,
+        status,
+        limit: Number.isFinite(limit) ? limit : 50,
+      });
+      return c.json({
+        relays: relays.map((r) => ({
+          ...r,
+          runState: this.relays.getState(r.id),
+        })),
+      });
+    });
+
+    app.post('/api/relays', async (c) => {
+      const body = (await c.req.json()) as Partial<CreateRelayInput>;
+      if (!body.title?.trim() || !body.repoPath?.trim()) {
+        return c.json({ error: 'title and repoPath are required' }, 400);
+      }
+      if (!Array.isArray(body.stages) || body.stages.length === 0) {
+        return c.json({ error: 'At least one stage is required' }, 400);
+      }
+      try {
+        const relay = this.store.createRelay({
+          slug: body.slug,
+          title: body.title,
+          objective: body.objective ?? body.title,
+          repoPath: body.repoPath,
+          verifyCommand: body.verifyCommand,
+          workspace: body.workspace,
+          stages: body.stages,
+          maxCycles: body.maxCycles,
+          listenForCheckpoints: body.listenForCheckpoints,
+          autoCheckpointOnApprove: body.autoCheckpointOnApprove,
+        });
+        return c.json({ relay });
+      } catch (err) {
+        return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+      }
+    });
+
+    app.get('/api/relays/:slug', (c) => {
+      const sinceSeq = Number(c.req.query('since_seq') ?? 0);
+      const detail = this.store.getRelayDetail(
+        c.req.param('slug'),
+        Number.isFinite(sinceSeq) ? sinceSeq : 0,
+      );
+      if (!detail) return c.json({ error: 'Relay not found' }, 404);
+      return c.json({
+        ...detail,
+        runState: this.relays.getState(detail.relay.id),
+      });
+    });
+
+    app.patch('/api/relays/:slug', async (c) => {
+      const body = (await c.req.json()) as Partial<{
+        title: string;
+        objective: string;
+        repoPath: string;
+        verifyCommand: string;
+        workspace: string;
+        stages: RelayStageConfig[];
+        maxCycles: number;
+        listenForCheckpoints: boolean;
+        autoCheckpointOnApprove: boolean;
+      }>;
+      try {
+        const relay = this.store.updateRelay(c.req.param('slug'), body);
+        return c.json({ relay });
+      } catch (err) {
+        return c.json({ error: err instanceof Error ? err.message : String(err) }, 404);
+      }
+    });
+
+    app.delete('/api/relays/:slug', (c) => {
+      const slug = c.req.param('slug');
+      this.relays.stopRelay(slug);
+      const deleted = this.store.deleteRelay(slug);
+      if (!deleted) return c.json({ error: 'Relay not found' }, 404);
+      return c.json({ ok: true, deleted: true });
+    });
+
+    app.post('/api/relays/:slug/start', async (c) => {
+      const body = (await c.req.json().catch(() => ({}))) as {
+        fromStageIndex?: number;
+        maxCycles?: number;
+        singleStage?: boolean;
+        resetCycles?: boolean;
+      };
+      try {
+        const { state } = this.relays.startRelay(c.req.param('slug'), body);
+        return c.json({ ok: true, runState: state });
+      } catch (err) {
+        return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+      }
+    });
+
+    app.post('/api/relays/:slug/pause', (c) => {
+      const paused = this.relays.pauseRelay(c.req.param('slug'));
+      return c.json({ ok: true, paused });
+    });
+
+    app.post('/api/relays/:slug/stop', (c) => {
+      const stopped = this.relays.stopRelay(c.req.param('slug'));
+      return c.json({ ok: true, stopped });
+    });
+
+    app.post('/api/relays/:slug/steer', async (c) => {
+      const body = (await c.req.json()) as {
+        authorHarness?: string;
+        content?: string;
+        kind?: RelayTurnKind;
+        verdict?: RelayVerdict;
+        triggerNext?: boolean;
+      };
+      if (!body.content || !body.content.trim()) {
+        return c.json({ error: 'content is required' }, 400);
+      }
+      try {
+        const slug = c.req.param('slug');
+        const author = body.authorHarness?.trim() || 'user';
+        const res = this.store.appendRelayTurn({
+          relay: slug,
+          authorHarness: author,
+          role: author === 'user' ? 'user' : 'custom',
+          kind: body.kind ?? 'steer',
+          verdict: body.verdict ?? null,
+          content: body.content,
+        });
+
+        let runState = this.relays.getState(res.relay.id);
+        if (body.triggerNext && !runState?.running) {
+          const started = this.relays.startRelay(res.relay.id);
+          runState = started.state;
+        }
+        return c.json({ ...res, runState });
+      } catch (err) {
+        return c.json({ error: err instanceof Error ? err.message : String(err) }, 404);
+      }
+    });
+
+    app.post('/api/relays/:slug/checkpoint', async (c) => {
+      const body = (await c.req.json().catch(() => ({}))) as {
+        title?: string;
+        nextStep?: string;
+      };
+      try {
+        const res = await this.store.promoteRelayToCheckpoint(c.req.param('slug'), body);
+        return c.json({
+          relay: res.relay,
+          threadId: res.thread.id,
+          braidUri: toBraidUri(res.thread.id),
+          checkpointId: res.checkpoint.id,
+          bridgePath: res.bridgePath,
+        });
+      } catch (err) {
+        return c.json({ error: err instanceof Error ? err.message : String(err) }, 404);
+      }
+    });
+
     // Serve bundled localhost Web UI with SameSite=Strict session cookie
     app.get('*', (c) => {
       const reqPath = c.req.path === '/' ? '/index.html' : c.req.path;
@@ -622,6 +812,7 @@ export class BraidDaemon {
 
   async stop(): Promise<void> {
     this.debate.stopAll();
+    this.relays.stopAll();
     await this.ingestion.stop();
     if (this.server) {
       await new Promise<void>((resolve) => this.server!.close(() => resolve()));

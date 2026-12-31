@@ -11,6 +11,7 @@ import {
   PanelLeft,
   Plug,
   Plus,
+  Repeat2,
   Search,
   Settings,
   Sun,
@@ -22,6 +23,7 @@ import { ContinueInModal } from './components/ContinueInModal';
 import { HomeView } from './components/HomeView';
 import { SearchThreadsView } from './components/SearchThreadsView';
 import { ThreadDetailView } from './components/ThreadDetailView';
+import { RelaysView } from './RelaysView';
 import { RoomsView } from './RoomsView';
 import type { HomeFeedDto, ProjectDto, SearchHit, StatsDto, ThreadDetailDto } from './types';
 
@@ -30,6 +32,7 @@ type NavView =
   | 'threads'
   | 'checkpoints'
   | 'routines'
+  | 'relays'
   | 'thread-detail'
   | 'rooms'
   | 'connections'
@@ -526,6 +529,18 @@ export function App() {
               <Users size={16} />
               <span>Shared rooms</span>
             </button>
+
+            <button
+              type="button"
+              className={`nav-item ${activeNav === 'relays' ? 'active' : ''}`}
+              onClick={() => navigate({ view: 'relays' })}
+            >
+              <Repeat2 size={16} />
+              <span>Relays</span>
+              {stats && (stats.stats.totalRelays ?? 0) > 0 && (
+                <span className="nav-badge">{stats.stats.totalRelays}</span>
+              )}
+            </button>
           </nav>
 
           {/* PROJECTS */}
@@ -867,6 +882,20 @@ export function App() {
               onOpenConsensusThread={handleOpenThread}
               onContinueConsensus={(tid) => void handleContinueThread(tid)}
               onRoomsChanged={() => void fetchHome()}
+            />
+          )}
+
+          {currentRoute.view === 'relays' && (
+            <RelaysView
+              theme={theme}
+              projects={projects}
+              showToast={showToast}
+              onOpenSignoffThread={handleOpenThread}
+              onContinueSignoff={(tid) => void handleContinueThread(tid)}
+              onRelaysChanged={() => {
+                void fetchStats();
+                void fetchHome();
+              }}
             />
           )}
 

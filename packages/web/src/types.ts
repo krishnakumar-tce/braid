@@ -111,6 +111,7 @@ export interface StatsDto {
     totalTurns: number;
     totalCheckpoints: number;
     totalRoutines?: number;
+    totalRelays?: number;
     totalEdges: number;
     byHarness: Array<{
       harness: string;
@@ -233,4 +234,89 @@ export interface RoomDetailDto {
   posts: RoomPostDto[];
   bridgeRoomPath: string | null;
   debate: DebateStateDto | null;
+}
+
+export type RelayStatusDto =
+  | 'idle'
+  | 'running'
+  | 'paused'
+  | 'approved'
+  | 'max_cycles'
+  | 'stopped'
+  | 'error';
+
+export type RelayStageRoleDto = 'architect' | 'builder' | 'tester' | 'reviewer' | 'custom';
+
+export interface RelayStageDto {
+  id: string;
+  order: number;
+  name: string;
+  harness: string;
+  role: RelayStageRoleDto;
+  access: 'write' | 'read-only';
+  runOnce?: boolean;
+  instructions?: string;
+}
+
+export interface RelayRunStateDto {
+  running: boolean;
+  relayId: string;
+  currentCycle: number;
+  maxCycles: number;
+  currentStageIndex: number;
+  currentStageName: string;
+  currentHarness: string;
+  phase: 'idle' | 'stage' | 'verifying' | 'approved' | 'paused' | 'max_cycles' | 'stopped' | 'error';
+  startedAt: string;
+  finishedAt: string | null;
+  lastError: string | null;
+}
+
+export interface RelayDto {
+  id: string;
+  slug: string;
+  relayUri: string;
+  title: string;
+  objective: string;
+  repoPath: string;
+  verifyCommand: string;
+  workspace: string;
+  stages: RelayStageDto[];
+  maxCycles: number;
+  currentCycle: number;
+  currentStageIndex: number;
+  status: RelayStatusDto;
+  listenForCheckpoints: boolean;
+  autoCheckpointOnApprove: boolean;
+  signoffThreadId: string | null;
+  turnCount: number;
+  createdAt: string;
+  updatedAt: string;
+  runState?: RelayRunStateDto | null;
+}
+
+export interface RelayTurnDto {
+  id: number;
+  relayId: string;
+  seq: number;
+  cycleNumber: number;
+  stageIndex: number | null;
+  stageName: string;
+  authorHarness: string;
+  role: RelayStageRoleDto | 'user' | 'system';
+  kind: 'work' | 'review' | 'verify' | 'steer' | 'checkpoint' | 'signoff';
+  verdict: 'APPROVED' | 'CHANGES_REQUESTED' | 'PASSED' | 'FAILED' | 'NOTE' | null;
+  content: string;
+  gitDiffStat: string | null;
+  filesChanged: string[];
+  verifyExitCode: number | null;
+  verifyOutput: string | null;
+  durationMs: number | null;
+  createdAt: string;
+}
+
+export interface RelayDetailDto {
+  relay: RelayDto;
+  turns: RelayTurnDto[];
+  runState: RelayRunStateDto | null;
 }

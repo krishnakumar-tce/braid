@@ -279,6 +279,7 @@ export interface BraidStats {
   totalTurns: number;
   totalCheckpoints: number;
   totalRoutines: number;
+  totalRelays?: number;
   totalEdges: number;
   byHarness: Array<{
     harness: string;
@@ -407,4 +408,134 @@ export function slugifyRoomName(value: string): string {
     .replace(/^-+|-+$/g, '')
     .slice(0, 60);
   return slug || `room-${Date.now().toString(36)}`;
+}
+
+// ---------------------------------------------------------------------------
+// Autonomous Cross-Harness Relays (Sequential Design → Build → Review Loops)
+// ---------------------------------------------------------------------------
+
+export type RelayStatus =
+  | 'idle'
+  | 'running'
+  | 'paused'
+  | 'approved'
+  | 'max_cycles'
+  | 'stopped'
+  | 'error';
+
+export type RelayStageRole = 'architect' | 'builder' | 'tester' | 'reviewer' | 'custom';
+
+export type RelayAccessMode = 'write' | 'read-only';
+
+export type RelayTurnKind = 'work' | 'review' | 'verify' | 'steer' | 'checkpoint' | 'signoff';
+
+export type RelayVerdict = 'APPROVED' | 'CHANGES_REQUESTED' | 'PASSED' | 'FAILED' | 'NOTE' | null;
+
+export interface RelayStageConfig {
+  id: string;
+  order: number;
+  name: string;
+  harness: string;
+  role: RelayStageRole;
+  access: RelayAccessMode;
+  runOnce?: boolean;
+  instructions?: string;
+}
+
+export interface RelayRecord {
+  id: string;
+  slug: string;
+  relayUri: string;
+  title: string;
+  objective: string;
+  repoPath: string;
+  verifyCommand: string;
+  workspace: string;
+  stages: RelayStageConfig[];
+  maxCycles: number;
+  currentCycle: number;
+  currentStageIndex: number;
+  status: RelayStatus;
+  listenForCheckpoints: boolean;
+  autoCheckpointOnApprove: boolean;
+  signoffThreadId: string | null;
+  turnCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface RelayTurnRecord {
+  id: number;
+  relayId: string;
+  seq: number;
+  cycleNumber: number;
+  stageIndex: number | null;
+  stageName: string;
+  authorHarness: string;
+  role: RelayStageRole | 'user' | 'system';
+  kind: RelayTurnKind;
+  verdict: RelayVerdict;
+  content: string;
+  gitDiffStat: string | null;
+  filesChanged: string[];
+  verifyExitCode: number | null;
+  verifyOutput: string | null;
+  durationMs: number | null;
+  createdAt: string;
+}
+
+export interface RelayDetail {
+  relay: RelayRecord;
+  turns: RelayTurnRecord[];
+}
+
+export interface CreateRelayInput {
+  slug?: string;
+  title: string;
+  objective: string;
+  repoPath: string;
+  verifyCommand?: string;
+  workspace?: string;
+  stages: Array<Omit<RelayStageConfig, 'id' | 'order'> & { id?: string; order?: number }>;
+  maxCycles?: number;
+  listenForCheckpoints?: boolean;
+  autoCheckpointOnApprove?: boolean;
+}
+
+export interface AppendRelayTurnInput {
+  relay: string; // id, slug, or relay://<slug>
+  cycleNumber?: number;
+  stageIndex?: number | null;
+  stageName?: string;
+  authorHarness: string;
+  role?: RelayStageRole | 'user' | 'system';
+  kind?: RelayTurnKind;
+  verdict?: RelayVerdict;
+  content: string;
+  gitDiffStat?: string | null;
+  filesChanged?: string[];
+  verifyExitCode?: number | null;
+  verifyOutput?: string | null;
+  durationMs?: number | null;
+}
+
+export function normalizeRelayRef(input: string): string {
+  const trimmed = input.trim();
+  if (trimmed.startsWith('relay://')) {
+    return trimmed.slice('relay://'.length);
+  }
+  return trimmed;
+}
+
+export function toRelayUri(slug: string): string {
+  return `relay://${slug}`;
+}
+
+export function slugifyRelayName(value: string): string {
+  const slug = value
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 60);
+  return slug || `relay-${Date.now().toString(36)}`;
 }

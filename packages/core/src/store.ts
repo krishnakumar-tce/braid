@@ -14,9 +14,11 @@ import { HashEmbedder } from './embedder.js';
 import { redactSecretsInText } from './redactor.js';
 import { initializeDatabase } from './schema.js';
 import type {
+  AppendRelayTurnInput,
   BraidStats,
   CheckpointInput,
   CheckpointRecord,
+  CreateRelayInput,
   CreateRoomInput,
   EdgeRecord,
   EdgeRelation,
@@ -30,6 +32,14 @@ import type {
   LineageItem,
   PostToRoomInput,
   ProjectRecord,
+  RelayDetail,
+  RelayRecord,
+  RelayStageConfig,
+  RelayStageRole,
+  RelayStatus,
+  RelayTurnKind,
+  RelayTurnRecord,
+  RelayVerdict,
   RoomDetail,
   RoomPostKind,
   RoomPostRecord,
@@ -47,10 +57,13 @@ import type {
 } from './types.js';
 import {
   estimateTokens,
+  normalizeRelayRef,
   normalizeRoomRef,
   normalizeThreadId,
+  slugifyRelayName,
   slugifyRoomName,
   toBraidUri,
+  toRelayUri,
   toRoomUri,
 } from './types.js';
 
@@ -2133,6 +2146,7 @@ export class BraidStore {
           (SELECT COUNT(*) FROM turns) AS totalTurns,
           (SELECT COUNT(*) FROM checkpoints) AS totalCheckpoints,
           (SELECT COUNT(*) FROM threads WHERE thread_kind = 'task') AS totalRoutines,
+          (SELECT COUNT(*) FROM relays) AS totalRelays,
           (SELECT COUNT(*) FROM edges) AS totalEdges
       `)
       .get() as {
@@ -2140,6 +2154,7 @@ export class BraidStore {
       totalTurns: number;
       totalCheckpoints: number;
       totalRoutines: number;
+      totalRelays: number;
       totalEdges: number;
     };
 
@@ -2500,6 +2515,506 @@ export class BraidStore {
       regenerateBridgeIndex(this.bridgeDir, this.listThreads({ limit: 100 }), this.listRooms({ limit: 30 }));
     }
 
+    return true;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Autonomous Cross-Harness Relays (Design → Build → Test → Review → Sign-off)
+  // ---------------------------------------------------------------------------
+
+  private mapRelayRow(
+    row: {
+      id: string;
+      slug: string;
+      title: string;
+      objective: string;
+      repo_path: string;
+      verify_command: string;
+      workspace: string;
+      stages_json: string;
+      max_cycles: number;
+      current_cycle: number;
+      current_stage_index: number;
+      status: string;
+      listen_for_checkpoints: number;
+      auto_checkpoint_on_approve: number;
+      signoff_thread_id: string | null;
+      created_at: string;
+      updated_at: string;
+    },
+    turnCount: number,
+  ): RelayRecord {
+    return {
+      id: row.id,
+      slug: row.slug,
+      relayUri: toRelayUri(row.slug),
+      title: row.title,
+      objective: row.objective,
+      repoPath: row.repo_path,
+      verifyCommand: row.verify_command ?? '',
+      workspace: row.workspace,
+      stages: safeJsonParse<RelayStageConfig[]>(row.stages_json, []),
+      maxCycles: row.max_cycles,
+      currentCycle: row.current_cycle,
+      currentStageIndex: row.current_stage_index,
+      status: row.status as RelayStatus,
+      listenForCheckpoints: row.listen_for_checkpoints === 1,
+      autoCheckpointOnApprove: row.auto_checkpoint_on_approve === 1,
+      signoffThreadId: row.signoff_thread_id,
+      turnCount,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    };
+  }
+
+  private mapRelayTurnRow(row: {
+    id: number;
+    relay_id: string;
+    seq: number;
+    cycle_number: number;
+    stage_index: number | null;
+    stage_name: string;
+    author_harness: string;
+    role: string;
+    kind: string;
+    verdict: string | null;
+    content: string;
+    git_diff_stat: string | null;
+    files_changed_json: string;
+    verify_exit_code: number | null;
+    verify_output: string | null;
+    duration_ms: number | null;
+    created_at: string;
+  }): RelayTurnRecord {
+    return {
+      id: row.id,
+      relayId: row.relay_id,
+      seq: row.seq,
+      cycleNumber: row.cycle_number,
+      stageIndex: row.stage_index,
+      stageName: row.stage_name,
+      authorHarness: row.author_harness,
+      role: row.role as RelayStageRole | 'user' | 'system',
+      kind: row.kind as RelayTurnKind,
+      verdict: (row.verdict as RelayVerdict) ?? null,
+      content: row.content,
+      gitDiffStat: row.git_diff_stat,
+      filesChanged: safeJsonParse<string[]>(row.files_changed_json, []),
+      verifyExitCode: row.verify_exit_code,
+      verifyOutput: row.verify_output,
+      durationMs: row.duration_ms,
+      createdAt: row.created_at,
+    };
+  }
+
+  createRelay(input: CreateRelayInput): RelayRecord {
+    const title = input.title.trim();
+    const objective = input.objective.trim() || title;
+    const repoPath = input.repoPath.trim();
+    if (!title) throw new Error('Relay title is required.');
+    if (!repoPath) throw new Error('Repository path (repoPath) is required.');
+    if (!Array.isArray(input.stages) || input.stages.length === 0) {
+      throw new Error('At least one relay stage is required.');
+    }
+
+    const baseSlug = slugifyRelayName(input.slug ?? title);
+    let slug = baseSlug;
+    let suffix = 2;
+    while (this.db.prepare('SELECT id FROM relays WHERE slug = ?').get(slug)) {
+      slug = `${baseSlug}-${suffix}`;
+      suffix += 1;
+    }
+
+    const normalizedStages: RelayStageConfig[] = input.stages.map((s, idx) => ({
+      id: s.id?.trim() || `st_${idx + 1}`,
+      order: idx,
+      name: s.name?.trim() || `Stage ${idx + 1}`,
+      harness: s.harness.trim(),
+      role: s.role,
+      access: s.access ?? (s.role === 'reviewer' || s.role === 'architect' ? 'read-only' : 'write'),
+      runOnce: Boolean(s.runOnce),
+      instructions: s.instructions?.trim() || '',
+    }));
+
+    const id = `rl_${ulid()}`;
+    const now = new Date().toISOString();
+    const maxCycles = Math.min(Math.max(Math.floor(input.maxCycles ?? 5), 1), 10);
+
+    this.db
+      .prepare(`
+        INSERT INTO relays(
+          id, slug, title, objective, repo_path, verify_command, workspace,
+          stages_json, max_cycles, current_cycle, current_stage_index, status,
+          listen_for_checkpoints, auto_checkpoint_on_approve, signoff_thread_id,
+          created_at, updated_at
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, 'idle', ?, ?, NULL, ?, ?)
+      `)
+      .run(
+        id,
+        slug,
+        title,
+        objective,
+        repoPath,
+        input.verifyCommand?.trim() ?? '',
+        input.workspace?.trim() || 'default',
+        JSON.stringify(normalizedStages),
+        maxCycles,
+        input.listenForCheckpoints === false ? 0 : 1,
+        input.autoCheckpointOnApprove === false ? 0 : 1,
+        now,
+        now,
+      );
+
+    return this.getRelay(id)!;
+  }
+
+  getRelay(slugOrIdRaw: string): RelayRecord | null {
+    const ref = normalizeRelayRef(slugOrIdRaw);
+    const row = this.db
+      .prepare('SELECT * FROM relays WHERE id = ? OR slug = ?')
+      .get(ref, ref) as
+      | {
+          id: string;
+          slug: string;
+          title: string;
+          objective: string;
+          repo_path: string;
+          verify_command: string;
+          workspace: string;
+          stages_json: string;
+          max_cycles: number;
+          current_cycle: number;
+          current_stage_index: number;
+          status: string;
+          listen_for_checkpoints: number;
+          auto_checkpoint_on_approve: number;
+          signoff_thread_id: string | null;
+          created_at: string;
+          updated_at: string;
+        }
+      | undefined;
+    if (!row) return null;
+    const countRow = this.db
+      .prepare('SELECT COUNT(*) AS cnt FROM relay_turns WHERE relay_id = ?')
+      .get(row.id) as { cnt: number };
+    return this.mapRelayRow(row, countRow.cnt);
+  }
+
+  listRelays(filters: { workspace?: string; status?: RelayStatus; limit?: number } = {}): RelayRecord[] {
+    const clauses: string[] = [];
+    const params: unknown[] = [];
+    if (filters.workspace && filters.workspace !== 'all') {
+      clauses.push('LOWER(r.workspace) = LOWER(?)');
+      params.push(filters.workspace);
+    }
+    if (filters.status) {
+      clauses.push('r.status = ?');
+      params.push(filters.status);
+    }
+    const where = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
+    const limit = Math.min(Math.max(filters.limit ?? 50, 1), 100);
+
+    const rows = this.db
+      .prepare(`
+        SELECT r.*, (SELECT COUNT(*) FROM relay_turns t WHERE t.relay_id = r.id) AS turn_count
+        FROM relays r
+        ${where}
+        ORDER BY r.updated_at DESC
+        LIMIT ?
+      `)
+      .all(...params, limit) as Array<{
+      id: string;
+      slug: string;
+      title: string;
+      objective: string;
+      repo_path: string;
+      verify_command: string;
+      workspace: string;
+      stages_json: string;
+      max_cycles: number;
+      current_cycle: number;
+      current_stage_index: number;
+      status: string;
+      listen_for_checkpoints: number;
+      auto_checkpoint_on_approve: number;
+      signoff_thread_id: string | null;
+      created_at: string;
+      updated_at: string;
+      turn_count: number;
+    }>;
+
+    return rows.map((r) => this.mapRelayRow(r, r.turn_count));
+  }
+
+  getRelayDetail(slugOrIdRaw: string, sinceSeq = 0): RelayDetail | null {
+    const relay = this.getRelay(slugOrIdRaw);
+    if (!relay) return null;
+
+    const rows = this.db
+      .prepare('SELECT * FROM relay_turns WHERE relay_id = ? AND seq > ? ORDER BY seq ASC')
+      .all(relay.id, sinceSeq) as Array<{
+      id: number;
+      relay_id: string;
+      seq: number;
+      cycle_number: number;
+      stage_index: number | null;
+      stage_name: string;
+      author_harness: string;
+      role: string;
+      kind: string;
+      verdict: string | null;
+      content: string;
+      git_diff_stat: string | null;
+      files_changed_json: string;
+      verify_exit_code: number | null;
+      verify_output: string | null;
+      duration_ms: number | null;
+      created_at: string;
+    }>;
+
+    return {
+      relay,
+      turns: rows.map((r) => this.mapRelayTurnRow(r)),
+    };
+  }
+
+  updateRelay(
+    slugOrIdRaw: string,
+    patch: Partial<{
+      title: string;
+      objective: string;
+      repoPath: string;
+      verifyCommand: string;
+      workspace: string;
+      stages: RelayStageConfig[];
+      maxCycles: number;
+      currentCycle: number;
+      currentStageIndex: number;
+      status: RelayStatus;
+      listenForCheckpoints: boolean;
+      autoCheckpointOnApprove: boolean;
+      signoffThreadId: string | null;
+    }>,
+  ): RelayRecord {
+    const existing = this.getRelay(slugOrIdRaw);
+    if (!existing) throw new Error(`Relay not found: ${slugOrIdRaw}`);
+
+    const now = new Date().toISOString();
+    const nextStages = patch.stages
+      ? patch.stages.map((s, idx) => ({ ...s, id: s.id || `st_${idx + 1}`, order: idx }))
+      : existing.stages;
+    const nextMaxCycles =
+      patch.maxCycles !== undefined
+        ? Math.min(Math.max(Math.floor(patch.maxCycles), 1), 10)
+        : existing.maxCycles;
+
+    this.db
+      .prepare(`
+        UPDATE relays SET
+          title = ?,
+          objective = ?,
+          repo_path = ?,
+          verify_command = ?,
+          workspace = ?,
+          stages_json = ?,
+          max_cycles = ?,
+          current_cycle = ?,
+          current_stage_index = ?,
+          status = ?,
+          listen_for_checkpoints = ?,
+          auto_checkpoint_on_approve = ?,
+          signoff_thread_id = ?,
+          updated_at = ?
+        WHERE id = ?
+      `)
+      .run(
+        patch.title?.trim() || existing.title,
+        patch.objective?.trim() || existing.objective,
+        patch.repoPath?.trim() || existing.repoPath,
+        patch.verifyCommand !== undefined ? patch.verifyCommand.trim() : existing.verifyCommand,
+        patch.workspace?.trim() || existing.workspace,
+        JSON.stringify(nextStages),
+        nextMaxCycles,
+        patch.currentCycle ?? existing.currentCycle,
+        patch.currentStageIndex ?? existing.currentStageIndex,
+        patch.status ?? existing.status,
+        (patch.listenForCheckpoints ?? existing.listenForCheckpoints) ? 1 : 0,
+        (patch.autoCheckpointOnApprove ?? existing.autoCheckpointOnApprove) ? 1 : 0,
+        patch.signoffThreadId !== undefined ? patch.signoffThreadId : existing.signoffThreadId,
+        now,
+        existing.id,
+      );
+
+    return this.getRelay(existing.id)!;
+  }
+
+  appendRelayTurn(input: AppendRelayTurnInput): { relay: RelayRecord; turn: RelayTurnRecord } {
+    const relay = this.getRelay(input.relay);
+    if (!relay) throw new Error(`Relay not found: ${input.relay}`);
+    const content = input.content.trim();
+    if (!content) throw new Error('Relay turn content cannot be empty.');
+
+    const now = new Date().toISOString();
+    let insertedId = 0;
+
+    const tx = this.db.transaction(() => {
+      const maxRow = this.db
+        .prepare('SELECT COALESCE(MAX(seq), 0) AS max_seq FROM relay_turns WHERE relay_id = ?')
+        .get(relay.id) as { max_seq: number };
+      const nextSeq = maxRow.max_seq + 1;
+
+      const info = this.db
+        .prepare(`
+          INSERT INTO relay_turns(
+            relay_id, seq, cycle_number, stage_index, stage_name, author_harness,
+            role, kind, verdict, content, git_diff_stat, files_changed_json,
+            verify_exit_code, verify_output, duration_ms, created_at
+          )
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `)
+        .run(
+          relay.id,
+          nextSeq,
+          input.cycleNumber ?? relay.currentCycle,
+          input.stageIndex ?? null,
+          input.stageName ?? '',
+          input.authorHarness.trim() || 'user',
+          input.role ?? 'user',
+          input.kind ?? 'steer',
+          input.verdict ?? null,
+          content,
+          input.gitDiffStat ?? null,
+          JSON.stringify(input.filesChanged ?? []),
+          input.verifyExitCode ?? null,
+          input.verifyOutput ?? null,
+          input.durationMs ?? null,
+          now,
+        );
+      insertedId = Number(info.lastInsertRowid);
+      this.db.prepare('UPDATE relays SET updated_at = ? WHERE id = ?').run(now, relay.id);
+    });
+    tx();
+
+    const updatedRelay = this.getRelay(relay.id)!;
+    const turnRow = this.db.prepare('SELECT * FROM relay_turns WHERE id = ?').get(insertedId) as {
+      id: number;
+      relay_id: string;
+      seq: number;
+      cycle_number: number;
+      stage_index: number | null;
+      stage_name: string;
+      author_harness: string;
+      role: string;
+      kind: string;
+      verdict: string | null;
+      content: string;
+      git_diff_stat: string | null;
+      files_changed_json: string;
+      verify_exit_code: number | null;
+      verify_output: string | null;
+      duration_ms: number | null;
+      created_at: string;
+    };
+
+    return { relay: updatedRelay, turn: this.mapRelayTurnRow(turnRow) };
+  }
+
+  findListeningRelaysForCheckpoint(criteria: {
+    projectPath?: string | null;
+    tags?: string[];
+    workspace?: string;
+  }): RelayRecord[] {
+    const all = this.listRelays({ limit: 50 }).filter(
+      (r) => r.listenForCheckpoints && r.status !== 'approved' && r.status !== 'running',
+    );
+    const normProject = criteria.projectPath ? path.resolve(criteria.projectPath) : null;
+    const tagSet = new Set((criteria.tags ?? []).map((t) => t.toLowerCase()));
+
+    return all.filter((r) => {
+      if (tagSet.has(`relay:${r.slug}`) || tagSet.has(r.slug)) return true;
+      if (normProject && r.repoPath) {
+        const normRepo = path.resolve(r.repoPath);
+        if (normProject === normRepo || normProject.startsWith(`${normRepo}${path.sep}`)) {
+          return true;
+        }
+      }
+      return false;
+    });
+  }
+
+  async promoteRelayToCheckpoint(
+    slugOrIdRaw: string,
+    overrides: { title?: string; nextStep?: string } = {},
+  ): Promise<{
+    relay: RelayRecord;
+    thread: ThreadRecord;
+    checkpoint: CheckpointRecord;
+    bridgePath: string | null;
+  }> {
+    const detail = this.getRelayDetail(slugOrIdRaw);
+    if (!detail) throw new Error(`Relay not found: ${slugOrIdRaw}`);
+
+    const allFiles = Array.from(
+      new Set(detail.turns.flatMap((t) => t.filesChanged).filter(Boolean)),
+    ).slice(0, 30);
+
+    const reviews = detail.turns.filter((t) => t.kind === 'review');
+    const latestReview = reviews[reviews.length - 1];
+    const approvals = reviews
+      .filter((t) => t.verdict === 'APPROVED')
+      .map((t) => `${t.stageName || t.authorHarness} (Cycle ${t.cycleNumber}): APPROVED`);
+
+    const transcriptMd = detail.turns
+      .map((t) => {
+        const verdictBadge = t.verdict ? ` · ${t.verdict}` : '';
+        const diffBlock = t.gitDiffStat ? `\n\n\`\`\`\n${t.gitDiffStat}\n\`\`\`` : '';
+        return `### #${t.seq} · Cycle ${t.cycleNumber} · ${t.stageName || t.authorHarness} (${t.kind}${verdictBadge})\n${t.content}${diffBlock}`;
+      })
+      .join('\n\n---\n\n');
+
+    const participants = Array.from(new Set(detail.relay.stages.map((s) => s.harness)));
+
+    const cpResult = await this.createCheckpoint({
+      title: overrides.title?.trim() || `Relay Sign-off: ${detail.relay.title}`,
+      goal: detail.relay.objective,
+      decisions:
+        approvals.length > 0
+          ? approvals
+          : [`Completed ${detail.relay.currentCycle} relay cycle(s) across ${participants.join(' → ')}.`],
+      artifacts: allFiles,
+      nextStep:
+        overrides.nextStep?.trim() ||
+        (detail.relay.status === 'approved'
+          ? 'Ready for final human review, git commit, and production release.'
+          : 'Review remaining open issues and resume the relay or resolve manually.'),
+      bodyMarkdown: latestReview
+        ? `## Final Review (${latestReview.authorHarness} — ${latestReview.verdict ?? 'NOTE'})\n\n${latestReview.content}\n\n---\n\n## Full Relay Log\n\n${transcriptMd}`
+        : transcriptMd,
+      harness: participants[participants.length - 1] || 'braid-relay',
+      threadKind: 'brief',
+      workspace: detail.relay.workspace,
+      projectPath: detail.relay.repoPath,
+      tags: ['relay', detail.relay.slug, ...participants],
+      externalId: `relay:${detail.relay.slug}`,
+      metadata: {
+        relay_id: detail.relay.id,
+        relay_slug: detail.relay.slug,
+        status: detail.relay.status,
+        cycles: detail.relay.currentCycle,
+      },
+    });
+
+    const updatedRelay = this.updateRelay(detail.relay.id, {
+      signoffThreadId: cpResult.thread.id,
+    });
+    return { relay: updatedRelay, ...cpResult };
+  }
+
+  deleteRelay(slugOrIdRaw: string): boolean {
+    const relay = this.getRelay(slugOrIdRaw);
+    if (!relay) return false;
+    this.db.prepare('DELETE FROM relays WHERE id = ?').run(relay.id);
     return true;
   }
 }

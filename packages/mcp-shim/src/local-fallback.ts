@@ -6,6 +6,9 @@ import {
   toBraidUri,
   type CheckpointInput,
   type EdgeRelation,
+  type RelayStatus,
+  type RelayTurnKind,
+  type RelayVerdict,
   type RoomPostKind,
   type RoomStatus,
   type ThreadKind,
@@ -227,6 +230,50 @@ export class LocalSqliteFallback {
         title: payload.title,
         topic: payload.topic,
         workspace: payload.workspace,
+      }) as T;
+    }
+
+    // GET /api/relays
+    if (method === 'GET' && pathname === '/api/relays') {
+      const store = this.openStore(false);
+      const limit = Number(qp.get('limit') ?? 50);
+      const relays = store.listRelays({
+        workspace: qp.get('workspace') || undefined,
+        status: (qp.get('status') as RelayStatus | null) || undefined,
+        limit: Number.isFinite(limit) ? limit : 50,
+      });
+      return { relays } as T;
+    }
+
+    // GET /api/relays/:slug
+    const relayDetailMatch = pathname.match(/^\/api\/relays\/([^/]+)$/);
+    if (method === 'GET' && relayDetailMatch) {
+      const store = this.openStore(false);
+      const slug = decodeURIComponent(relayDetailMatch[1]);
+      const sinceSeq = Number(qp.get('since_seq') ?? 0);
+      const detail = store.getRelayDetail(slug, Number.isFinite(sinceSeq) ? sinceSeq : 0);
+      if (!detail) throw new Error(`Relay not found: ${slug}`);
+      return { ...detail, runState: null } as T;
+    }
+
+    // POST /api/relays/:slug/steer
+    const relaySteerMatch = pathname.match(/^\/api\/relays\/([^/]+)\/steer$/);
+    if (method === 'POST' && relaySteerMatch) {
+      const store = this.openStore(true);
+      const slug = decodeURIComponent(relaySteerMatch[1]);
+      const payload = (body ?? {}) as {
+        authorHarness?: string;
+        content: string;
+        kind?: RelayTurnKind;
+        verdict?: RelayVerdict;
+      };
+      return store.appendRelayTurn({
+        relay: slug,
+        authorHarness: payload.authorHarness?.trim() || 'user',
+        role: payload.authorHarness === 'user' ? 'user' : 'custom',
+        kind: payload.kind ?? 'steer',
+        verdict: payload.verdict ?? null,
+        content: payload.content,
       }) as T;
     }
 

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { HarnessAdapter } from '@braid/adapters';
-import type { BraidPaths, BraidStore } from '@braid/core';
+import type { BraidPaths, BraidStore, CheckpointRecord, ThreadRecord } from '@braid/core';
 import chokidar, { type FSWatcher } from 'chokidar';
 
 export interface AdapterRuntimeStatus {
@@ -31,6 +31,7 @@ export class IngestionService {
     private readonly store: BraidStore,
     private readonly adapters: HarnessAdapter[],
     private readonly paths: BraidPaths,
+    private readonly onCheckpointIngested?: (checkpoint: CheckpointRecord, thread: ThreadRecord) => void,
   ) {
     for (const adapter of adapters) {
       this.statusMap.set(adapter.id, {
@@ -179,8 +180,9 @@ export class IngestionService {
           }
         }
       } else if (outcome.kind === 'checkpoint') {
-        await this.store.createCheckpoint(outcome.checkpoint);
+        const res = await this.store.createCheckpoint(outcome.checkpoint);
         this.store.setCursor(outcome.nextCursor);
+        this.onCheckpointIngested?.(res.checkpoint, res.thread);
       } else if (outcome.kind === 'room-post') {
         this.store.postToRoom(outcome.post);
         this.store.setCursor(outcome.nextCursor);

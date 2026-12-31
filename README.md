@@ -32,10 +32,17 @@ Start exploring an idea in Gemini or ChatGPT, refine it in Claude, and pull it s
 ### 3. Shared Rooms & Automated Multi-Harness Debate
 Put two or more AI harnesses to work on the same problem inside a shared Braid Room (`room://<slug>`):
 * **Mode A — Manual Ping-Pong (All Desktop Apps + Gemini Mac):** Ask Claude Chat to start a room, let ChatGPT / Cursor / Antigravity critique via MCP (`read_room` / `post_to_room`), and let **Gemini macOS App** join via the mirrored Folder Bridge (`~/braid/bridge/rooms/`).
-* **Mode B — Automated Multi-Round CLI Debate:** Run hands-off debates directly from `http://127.0.0.1:7337 → Rooms & Debate` using the local CLIs already authenticated on your machine (`claude`, `codex`, `gemini`) in safe, read-only, ephemeral mode:
+* **Mode B — Automated Multi-Round CLI Debate:** Run hands-off debates directly from `http://127.0.0.1:7337 → Shared rooms` using the local CLIs already authenticated on your machine (`claude`, `codex`, `agy`, `cursor-agent`, `gemini`) in safe, read-only, ephemeral mode:
   * **Round 1:** Independent parallel proposals (no groupthink)
   * **Rounds 2..N:** Anti-sycophancy cross-critique reading all prior posts
   * **Final Synthesis:** Automatically saved as a searchable Braid Consensus Checkpoint ready to pull into your coding harness.
+
+### 4. Autonomous Relays (Design → Build → Test → Review → Sign-off)
+Chain `1..N` AI harnesses sequentially inside a real local repository until a user-defined Definition of Done is signed off (`VERDICT: APPROVED`) or a hard cycle cap (`1–10`) is reached:
+* **Custom N-Stage Pipelines & 1-Click Presets:** Start with **Build → PR Review** (`Claude Code [write] → Antigravity [read-only]`), **Full Release Pipeline** (`Architect [Cycle 1 only] → Builder → QA & Edge Tests → Release Sign-off`), or define any sequence across `Claude Code`, `Antigravity`, `Codex`, `Cursor`, and `Gemini CLI` with explicit per-stage `write` vs `read-only` permissions.
+* **Automated Verification Gate:** Configure an optional command (e.g., `npm test`) that Braid executes after every write stage. If verification fails, Braid automatically blocks premature `APPROVED` verdicts and sends the failure output back to the Builder.
+* **Live Barge-In Steering & Hybrid Checkpoint Listener:** Steer any active or paused Relay mid-flight from the Braid UI **or directly from Claude Code / Antigravity / Cursor / ChatGPT via MCP (`post_to_relay`)**. Enable **Listening for checkpoints** on a Relay so saving a normal Braid checkpoint in that repo automatically wakes up the next reviewer stage.
+* **Auto Sign-Off Checkpoint:** When all reviewers emit `VERDICT: APPROVED` and tests pass, Braid records a searchable Production Sign-Off Checkpoint ready for release notes or follow-up work.
 
 ---
 
@@ -73,9 +80,9 @@ Put two or more AI harnesses to work on the same problem inside a shared Braid R
                                             │  3. Lineage Edges + Shared Rooms │     • ~/braid/bridge/rooms/*.md
   Official Export Drop-Folder               │                                  │     • ~/braid/bridge/INDEX.md
   • ~/braid/imports/ (ChatGPT/Claude/    ──▶│  In-Process Local Embedder +     │
-    Google Takeout ZIP/JSON)                │  Safe Read-Only CLI Debate Runner│     Local Web UI (localhost:7337)
+    Google Takeout ZIP/JSON)                │  Debate & Sequential Relay Engine│     Local Web UI (localhost:7337)
                                             └──────────────────────────────────┘ ──▶ • Search, Lineage & Open/Resume
-                                                                                     • Live Rooms & Auto-Debate
+                                                                                     • Shared Rooms & Auto-Relays
 ```
 
 Each MCP-capable harness spawns a tiny, stateless `braid-mcp` `stdio` shim that forwards calls to the **single shared `braid` daemon** (auto-starting it if needed), preventing duplicate file watchers or SQLite write-lock contention.
@@ -214,7 +221,8 @@ Drop official export files into `~/braid/imports/` — Braid indexes all turns (
 * **Save from cloud chat apps (or mirror to Gemini Mac):** Say *"Save this to Braid."*
 * **Seamless handoff:** Say *"Pull my Gemini brainstorm about `<topic>` from Braid and let's start building it."* (Or click **Copy Pull Prompt** in `http://127.0.0.1:7337` for an exact `braid://t_...` reference.)
 * **Multi-AI Shared Room (Mode A):** Ask Claude *"Start a Braid room called `pricing-idea` and post your proposal"*, then ask ChatGPT, Cursor, or Gemini Mac to read and critique it.
-* **Automated Multi-AI Debate (Mode B):** Open `http://127.0.0.1:7337 → Rooms & Debate → + New Room`, select your installed CLIs, and click **Run Auto-Debate**.
+* **Automated Multi-AI Debate (Mode B):** Open `http://127.0.0.1:7337 → Shared rooms → + New room`, select your installed CLIs, and click **Create & start debate**.
+* **Autonomous Cross-Harness Relay:** Open `http://127.0.0.1:7337 → Relays → + New relay`, pick a preset (like **Build → PR Review** or **Full Release Pipeline**), point it at your local repo, set your Objective + optional test command (`npm test`), and click **Create & run** — or steer mid-flight from any harness via MCP (`post_to_relay`).
 
 ---
 
@@ -243,6 +251,9 @@ node packages/daemon/dist/cli.js stop               # Stop the running daemon cl
 | `list_rooms` | List active multi-harness collaboration rooms (`room://<slug>`) |
 | `read_room` | Read posts in a shared room (with `since_seq` incremental polling) |
 | `post_to_room` | Post a proposal, critique, counter, question, or synthesis into a shared room |
+| `list_relays` | List autonomous sequential Relays (`relay://<slug>`), statuses, stages, and cycle counts |
+| `read_relay` | Read a Relay's pipeline stages, git diff stats, verification outputs, and verdicts |
+| `post_to_relay` | Barge in to steer a Relay mid-flight from any harness (with optional `trigger_next: true` baton handoff) |
 
 ---
 

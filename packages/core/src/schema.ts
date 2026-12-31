@@ -161,5 +161,50 @@ export function initializeDatabase(db: Database.Database): void {
       query_hint TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS relays (
+      id                         TEXT PRIMARY KEY,
+      slug                       TEXT NOT NULL UNIQUE,
+      title                      TEXT NOT NULL,
+      objective                  TEXT NOT NULL,
+      repo_path                  TEXT NOT NULL,
+      verify_command             TEXT NOT NULL DEFAULT '',
+      workspace                  TEXT NOT NULL DEFAULT 'default',
+      stages_json                TEXT NOT NULL DEFAULT '[]',
+      max_cycles                 INTEGER NOT NULL DEFAULT 5,
+      current_cycle              INTEGER NOT NULL DEFAULT 1,
+      current_stage_index        INTEGER NOT NULL DEFAULT 0,
+      status                     TEXT NOT NULL DEFAULT 'idle',
+      listen_for_checkpoints     INTEGER NOT NULL DEFAULT 1,
+      auto_checkpoint_on_approve INTEGER NOT NULL DEFAULT 1,
+      signoff_thread_id          TEXT REFERENCES threads(id) ON DELETE SET NULL,
+      created_at                 TEXT NOT NULL,
+      updated_at                 TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_relays_updated ON relays(updated_at DESC);
+
+    CREATE TABLE IF NOT EXISTS relay_turns (
+      id               INTEGER PRIMARY KEY AUTOINCREMENT,
+      relay_id         TEXT NOT NULL REFERENCES relays(id) ON DELETE CASCADE,
+      seq              INTEGER NOT NULL,
+      cycle_number     INTEGER NOT NULL DEFAULT 1,
+      stage_index      INTEGER,
+      stage_name       TEXT NOT NULL DEFAULT '',
+      author_harness   TEXT NOT NULL,
+      role             TEXT NOT NULL DEFAULT 'user',
+      kind             TEXT NOT NULL DEFAULT 'steer',
+      verdict          TEXT,
+      content          TEXT NOT NULL,
+      git_diff_stat    TEXT,
+      files_changed_json TEXT NOT NULL DEFAULT '[]',
+      verify_exit_code INTEGER,
+      verify_output    TEXT,
+      duration_ms      INTEGER,
+      created_at       TEXT NOT NULL,
+      UNIQUE(relay_id, seq)
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_relay_turns_relay_seq ON relay_turns(relay_id, seq ASC);
   `);
 }

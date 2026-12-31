@@ -111,8 +111,11 @@ Implement middleware in Antigravity.
           'get_handoff',
           'get_turns',
           'link_threads',
+          'list_relays',
           'list_rooms',
+          'post_to_relay',
           'post_to_room',
+          'read_relay',
           'read_room',
           'search_in_thread',
           'search_threads',
@@ -453,6 +456,250 @@ Also showcase live multi-harness debates so users see two AIs refining an idea s
       const handoff = (await handoffRes.json()) as { mode: string; checkpoint: { nextStep: string } };
       expect(handoff.mode).toBe('checkpoint');
       expect(handoff.checkpoint.nextStep).toContain('Launch Braid');
+    } finally {
+      await daemon.stop();
+    }
+  });
+
+  it('orchestrates autonomous sequential Relays with verification gate, MCP barge-in steering, sign-off checkpoint, and hybrid checkpoint listener', async () => {
+    const tmp = makeTempDir();
+    const homeDir = path.join(tmp, '.braid');
+    const bridgeDir = path.join(tmp, 'bridge');
+    const importsDir = path.join(tmp, 'imports');
+    const repoDir = path.join(tmp, 'sample-repo');
+    fs.mkdirSync(homeDir, { recursive: true });
+    fs.mkdirSync(repoDir, { recursive: true });
+    fs.writeFileSync(path.join(repoDir, 'app.ts'), 'export const v = 1;\n');
+    fs.writeFileSync(
+      path.join(homeDir, 'config.json'),
+      JSON.stringify({
+        bridgeDir,
+        importsDir,
+        enabledAdapters: ['gemini-bridge'],
+      }),
+    );
+
+    let builderCycleCalls = 0;
+    let architectCalls = 0;
+    let verifyCalls = 0;
+    const seenBuilderPrompts: string[] = [];
+    const listenerCalls: Array<{ stageId: string; cycle: number; prompt: string }> = [];
+
+    // Deferred gate so we can inject a live MCP barge-in between Cycle 1 and Cycle 2
+    let releaseCycle2!: () => void;
+    const waitCycle2 = new Promise<void>((resolve) => {
+      releaseCycle2 = resolve;
+    });
+    let notifyCycle1Reviewed!: () => void;
+    const cycle1Reviewed = new Promise<void>((resolve) => {
+      notifyCycle1Reviewed = resolve;
+    });
+
+    const daemon = new BraidDaemon({
+      homeDir,
+      port: 0,
+      embedderKind: 'hash',
+      runnerDetector: () => [
+        { id: 'claude-code', label: 'Claude (CLI)', available: true, binaryPath: '/mock/claude', installHint: '' },
+        { id: 'antigravity', label: 'Antigravity (CLI)', available: true, binaryPath: '/mock/agy', installHint: '' },
+      ],
+      relayVerifyExecutor: async () => {
+        verifyCalls += 1;
+        if (verifyCalls === 1) {
+          return { exitCode: 1, output: 'FAIL src/app.test.ts: expected 2, received 1', durationMs: 42 };
+        }
+        return { exitCode: 0, output: 'PASS src/app.test.ts (12 passed)', durationMs: 38 };
+      },
+      relayExecutor: async ({ relay, stage, prompt }) => {
+        const cycle = relay.currentCycle;
+        if (stage.id === 'listener-review') {
+          listenerCalls.push({ stageId: stage.id, cycle, prompt });
+          return 'Checked the checkpoint from Claude Code.\nVERDICT: APPROVED';
+        }
+        if (stage.role === 'architect') {
+          architectCalls += 1;
+          return 'Architecture spec: add rate limiter middleware with sliding window.\nVERDICT: DONE';
+        }
+        if (stage.role === 'builder') {
+          builderCycleCalls += 1;
+          seenBuilderPrompts.push(prompt);
+          fs.writeFileSync(path.join(repoDir, 'app.ts'), `export const v = ${builderCycleCalls + 1};\n`);
+          return `Implemented cycle ${cycle} changes.\nVERDICT: DONE`;
+        }
+        // Reviewer stage
+        if (cycle === 1) {
+          // Pause briefly so test can inject a live MCP barge-in before Cycle 2's prompt is constructed
+          notifyCycle1Reviewed();
+          await waitCycle2;
+          // Intentionally claim APPROVED even though verify command failed — Braid MUST override to CHANGES_REQUESTED!
+          return 'Code looks clean on first glance.\nVERDICT: APPROVED';
+        }
+        return 'Tests pass and edge case steering is handled.\nVERDICT: APPROVED';
+      },
+    });
+
+    const { port } = await daemon.start({ scanOnStart: false, enableWatchers: false });
+    const baseUrl = `http://127.0.0.1:${port}`;
+    const authHeaders = {
+      Authorization: `Bearer ${daemon.token}`,
+      'Content-Type': 'application/json',
+    };
+
+    try {
+      // 1. Create a 3-stage Relay (Architect [runOnce] -> Builder [write] -> Reviewer [read-only])
+      const createRes = await fetch(`${baseUrl}/api/relays`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          title: 'Rate Limiter Release',
+          objective: 'Implement sliding-window rate limiter with 100% passing tests.',
+          repoPath: repoDir,
+          verifyCommand: 'npm test',
+          maxCycles: 4,
+          listenForCheckpoints: false,
+          stages: [
+            { id: 'arch', name: 'Architect', harness: 'antigravity', role: 'architect', access: 'read-only', runOnce: true },
+            { id: 'build', name: 'Builder', harness: 'claude-code', role: 'builder', access: 'write' },
+            { id: 'review', name: 'PR Reviewer', harness: 'antigravity', role: 'reviewer', access: 'read-only' },
+          ],
+        }),
+      });
+      expect(createRes.status).toBe(200);
+      const created = (await createRes.json()) as { relay: { slug: string } };
+      const slug = created.relay.slug;
+
+      // Connect real stdio MCP client to test list_relays, read_relay, post_to_relay, and checkpoint_thread listener
+      const shimCli = path.resolve(process.cwd(), 'packages/mcp-shim/dist/cli.js');
+      const transport = new StdioClientTransport({
+        command: process.execPath,
+        args: [shimCli, '--harness', 'claude-code'],
+        env: { ...process.env, BRAID_HOME: homeDir },
+      });
+      const mcpClient = new Client({ name: 'claude-relay-client', version: '1.0.0' });
+      await mcpClient.connect(transport);
+
+      try {
+        // Start autonomous relay in background
+        const { promise: relayPromise } = daemon.relays.startRelay(slug);
+
+        // Wait until Cycle 1 reviewer finishes (and gets overridden by verification gate!)
+        await cycle1Reviewed;
+
+        // Verify list_relays & read_relay via MCP
+        const listRes = await mcpClient.callTool({ name: 'list_relays', arguments: {} });
+        const listJson = JSON.parse(
+          (listRes.content as Array<{ type: string; text: string }>)[0].text,
+        ) as { relays: Array<{ slug: string }> };
+        expect(listJson.relays.some((r) => r.slug === slug)).toBe(true);
+
+        // Barge-in steer via MCP post_to_relay BEFORE Cycle 2 builder runs
+        const steerRes = await mcpClient.callTool({
+          name: 'post_to_relay',
+          arguments: {
+            relay: slug,
+            content: 'Make sure burst limit defaults to 20 requests/sec.',
+            kind: 'steer',
+          },
+        });
+        expect(steerRes.isError).not.toBe(true);
+
+        // Release Cycle 2 builder so it runs with the latest relay history
+        releaseCycle2();
+        await relayPromise;
+
+        const detailRes = await fetch(`${baseUrl}/api/relays/${slug}`, {
+          headers: { Authorization: `Bearer ${daemon.token}` },
+        });
+        const detail = (await detailRes.json()) as {
+          relay: { status: string; signoffThreadId: string | null; currentCycle: number };
+          turns: Array<{ kind: string; verdict: string | null; content: string; cycleNumber: number; stageName: string | null }>;
+        };
+
+        // Architect ran ONCE only (Cycle 1), skipped on Cycle 2!
+        expect(architectCalls).toBe(1);
+        expect(builderCycleCalls).toBe(2);
+        expect(verifyCalls).toBe(2);
+        expect(seenBuilderPrompts[1]).toContain('burst limit defaults to 20');
+        expect(detail.relay.status).toBe('approved');
+        expect(detail.relay.currentCycle).toBe(2);
+        expect(detail.relay.signoffThreadId).toBeTruthy();
+
+        // Cycle 1 reviewer turn was overridden to CHANGES_REQUESTED by verification gate
+        const cycle1ReviewTurn = detail.turns.find(
+          (t) => t.cycleNumber === 1 && t.kind === 'review',
+        );
+        expect(cycle1ReviewTurn?.verdict).toBe('CHANGES_REQUESTED');
+        expect(cycle1ReviewTurn?.content).toContain('Braid Gate Override');
+
+        // Barge-in steer turn was recorded and read via MCP read_relay
+        const readRelayRes = await mcpClient.callTool({
+          name: 'read_relay',
+          arguments: { relay: slug, limit: 20 },
+        });
+        const readRelayJson = JSON.parse(
+          (readRelayRes.content as Array<{ type: string; text: string }>)[0].text,
+        ) as { turns: Array<{ kind: string; content: string }> };
+        expect(
+          readRelayJson.turns.some(
+            (t) => t.kind === 'steer' && t.content.includes('burst limit defaults to 20'),
+          ),
+        ).toBe(true);
+
+        // Sign-off checkpoint is immediately pullable via Braid handoff API
+        const signoffHandoff = await fetch(
+          `${baseUrl}/api/threads/${detail.relay.signoffThreadId}/handoff`,
+          { headers: { Authorization: `Bearer ${daemon.token}` } },
+        );
+        expect(signoffHandoff.status).toBe(200);
+
+        // 2. Hybrid Checkpoint Listener: idle relay listening on repoDir wakes up automatically when checkpoint_thread fires!
+        const listenRes = await fetch(`${baseUrl}/api/relays`, {
+          method: 'POST',
+          headers: authHeaders,
+          body: JSON.stringify({
+            title: 'Hybrid PR Watcher',
+            objective: 'Automatically review Claude Code checkpoints in sample-repo.',
+            repoPath: repoDir,
+            maxCycles: 3,
+            listenForCheckpoints: true,
+            stages: [
+              { id: 'listener-build', name: 'Builder', harness: 'claude-code', role: 'builder', access: 'write' },
+              { id: 'listener-review', name: 'PR Reviewer', harness: 'antigravity', role: 'reviewer', access: 'read-only' },
+            ],
+          }),
+        });
+        expect(listenRes.status).toBe(200);
+        const listenSlug = ((await listenRes.json()) as { relay: { slug: string } }).relay.slug;
+
+        // Claude Code saves a checkpoint for repoDir via MCP -> must auto-trigger Antigravity reviewer stage!
+        const cpRes = await mcpClient.callTool({
+          name: 'checkpoint_thread',
+          arguments: {
+            title: 'Checkout Fix Ready for Review',
+            project_path: repoDir,
+            goal: 'Fixed edge case in checkout totals',
+            summary: 'Added unit test and fixed rounding bug.',
+          },
+        });
+        expect(cpRes.isError).not.toBe(true);
+
+        // Wait briefly for the triggered listener relay run to finish
+        for (let i = 0; i < 40; i += 1) {
+          const r = daemon.store.getRelay(listenSlug);
+          if (r && r.status === 'approved') break;
+          await new Promise((res) => setTimeout(res, 25));
+        }
+
+        const listenDetail = daemon.store.getRelayDetail(listenSlug);
+        expect(listenDetail?.relay.status).toBe('approved');
+        expect(listenerCalls).toHaveLength(1);
+        expect(listenerCalls[0].stageId).toBe('listener-review');
+        expect(
+          listenDetail?.turns.some((t) => t.kind === 'checkpoint' && t.content.includes('Checkout Fix Ready for Review')),
+        ).toBe(true);
+      } finally {
+        await mcpClient.close();
+      }
     } finally {
       await daemon.stop();
     }

@@ -9,6 +9,7 @@ const SERVER_INSTRUCTIONS = [
   'When the user says "save this to Braid" or "checkpoint this", call checkpoint_thread immediately — never ask the user for harness or continued_from, because Braid automatically fills your harness name and links lineage from any thread pulled earlier in this session.',
   'CRITICAL — Preserve Thread Names: When calling checkpoint_thread, ALWAYS pass the user’s exact existing conversation/thread name verbatim as `title` (as shown in the app sidebar — e.g. "AI Harness Integration Hub" or "ShipWeaver 4.0"). NEVER invent a different summary title or rename the thread, because users rely on the exact thread name to cross-reference conversations across apps.',
   'When the user asks to collaborate, debate, or brainstorm with another AI harness in a shared Braid room (e.g. "start a Braid room called X", "read Braid room X and critique it", "post your counter-proposal to room X"), use list_rooms, read_room, and post_to_room — never ask the user for your harness name.',
+  'When the user mentions a Braid Relay (an autonomous sequential Design → Build → Test → Review → Sign-off pipeline, e.g. "check Braid relay X", "barge in on relay X", "steer relay X", or "hand off to Antigravity in relay X"), use list_relays, read_relay, and post_to_relay directly.',
   'When get_handoff returns a checkpoint or sliced thread, use search_in_thread or get_turns on demand if you need verbatim quotes or omitted middle turns.',
 ].join(' ');
 
@@ -333,6 +334,93 @@ export function createBraidMcpServer(options: BraidMcpServerOptions = {}): McpSe
         topic: args.topic,
         replyToSeq: args.reply_to_seq ?? null,
         workspace: args.workspace,
+      });
+      return {
+        content: [{ type: 'text', text: JSON.stringify(data, null, 2) }],
+      };
+    },
+  );
+
+  // ---------------------------------------------------------------------------
+  // Autonomous Cross-Harness Relays (Sequential Design → Build → Review Loops)
+  // ---------------------------------------------------------------------------
+
+  server.tool(
+    'list_relays',
+    'List Braid Relays (autonomous sequential Design → Build → Test → Review → Sign-off loops across coding harnesses).',
+    {
+      workspace: z.string().optional().describe("Optional workspace filter (default 'default', or 'all')"),
+      status: z
+        .enum(['idle', 'running', 'paused', 'approved', 'max_cycles', 'stopped', 'error'])
+        .optional()
+        .describe('Optional relay status filter'),
+      limit: z.number().int().min(1).max(50).optional().describe('Max relays to return (default 20)'),
+    },
+    async (args) => {
+      const params = new URLSearchParams();
+      if (args.workspace) params.set('workspace', args.workspace);
+      if (args.status) params.set('status', args.status);
+      if (args.limit) params.set('limit', String(args.limit));
+      const qs = params.toString();
+      const data = await client.request('GET', `/api/relays${qs ? `?${qs}` : ''}`);
+      return {
+        content: [{ type: 'text', text: JSON.stringify(data, null, 2) }],
+      };
+    },
+  );
+
+  server.tool(
+    'read_relay',
+    'Read a Braid Relay’s objective, ordered stages, current cycle, git diffs, test verification output, and reviewer verdicts.',
+    {
+      relay: z.string().describe("Relay slug, URI, or ID (e.g. 'checkout-rules' or 'relay://checkout-rules')"),
+      since_seq: z.number().int().min(0).optional().describe('Optional sequence number to read only newer turns'),
+    },
+    async (args) => {
+      const cleanRef = args.relay.trim().replace(/^relay:\/\//, '');
+      const qs = args.since_seq ? `?since_seq=${args.since_seq}` : '';
+      const data = await client.request('GET', `/api/relays/${encodeURIComponent(cleanRef)}${qs}`);
+      return {
+        content: [{ type: 'text', text: JSON.stringify(data, null, 2) }],
+      };
+    },
+  );
+
+  server.tool(
+    'post_to_relay',
+    'Barge in on a Braid Relay with a steering note, work update, or review from any connected harness (optionally wake up the next stage immediately with trigger_next: true).',
+    {
+      relay: z.string().describe("Relay slug, URI, or ID (e.g. 'checkout-rules' or 'relay://checkout-rules')"),
+      content: z.string().describe('Steering instruction, implementation summary, or review findings in Markdown'),
+      kind: z
+        .enum(['steer', 'work', 'review', 'checkpoint'])
+        .optional()
+        .describe("Turn kind (default 'steer' for barge-in guidance)"),
+      verdict: z
+        .enum(['APPROVED', 'CHANGES_REQUESTED', 'NOTE'])
+        .optional()
+        .describe('Optional review verdict when posting a review'),
+      trigger_next: z
+        .boolean()
+        .optional()
+        .describe('If true and the relay is not currently running, immediately wake up the next stage in the relay'),
+      harness: z.string().optional().describe('Optional harness override (auto-detected automatically)'),
+    },
+    async (args) => {
+      const cleanRef = args.relay.trim().replace(/^relay:\/\//, '');
+      const explicitArg =
+        args.harness && args.harness.trim().toLowerCase() !== 'unknown'
+          ? args.harness.trim()
+          : undefined;
+      const inferred = inferHarnessFromClientName(server.server.getClientVersion()?.name);
+      const resolvedHarness = explicitArg || defaultHarness || inferred || 'unknown';
+
+      const data = await client.request('POST', `/api/relays/${encodeURIComponent(cleanRef)}/steer`, {
+        authorHarness: resolvedHarness,
+        content: args.content,
+        kind: args.kind ?? 'steer',
+        verdict: args.verdict ?? null,
+        triggerNext: Boolean(args.trigger_next),
       });
       return {
         content: [{ type: 'text', text: JSON.stringify(data, null, 2) }],
